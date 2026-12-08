@@ -15,6 +15,7 @@ var shake := 0.0
 var menu_time := 0.0
 var preview: PlayerCar
 var sun: DirectionalLight3D
+var _traffic_snapshot := PackedVector3Array()
 
 func _ready() -> void:
 	sun = WorldBuilder.build(self)
@@ -36,11 +37,12 @@ func _apply_settings(shadows: bool, quality: int) -> void:
 	var vp := get_viewport()
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = [0.55, 0.75, 1.0][quality]
-	cam = Camera3D.new()
-	cam.fov = 72.0
-	add_child(cam)
-	cam.current = true
-	_spawn_preview("sedan")
+	if cam == null:
+		cam = Camera3D.new()
+		cam.fov = 72.0
+		add_child(cam)
+		cam.current = true
+		_spawn_preview("sedan")
 
 func _on_select_changed(id: String) -> void:
 	if mode == GameMode.MENU:
@@ -140,8 +142,10 @@ func _process(dt: float) -> void:
 		var fwd := -car.global_transform.basis.z
 		var dir := Basis(Vector3.UP, orbit_yaw) * fwd
 		dir = dir.rotated(car.global_transform.basis.x, orbit_pitch * 0.7).normalized()
-		cam_pos = car.global_position - dir * (5.5 + speed * 0.02) + Vector3(0, 2.2 + orbit_pitch * 2.0, 0)
-		look_pos = car.global_position + Vector3(0, 1.1, 0) + fwd * 4.0
+		var dist: float = car.spec["length"] * 0.55 + 3.5 + speed * 0.02
+		var lift: float = car.spec["length"] * 0.14 + 1.6 + orbit_pitch * 2.0
+		cam_pos = car.global_position - dir * dist + Vector3(0, lift, 0)
+		look_pos = car.global_position + Vector3(0, 1.1, 0) + fwd * car.spec["length"] * 0.3
 	else:
 		var cpos: Vector3 = car.spec["cockpit"]
 		cam_pos = car.to_global(cpos)
