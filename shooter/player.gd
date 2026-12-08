@@ -32,6 +32,9 @@ var footstep_t := 0.0
 var death_timer := 0.0
 var lens: ColorRect
 var hitmarker_t := 0.0
+var spawn_protect := 0.0
+var last_fire_pos := Vector3.ZERO
+var last_fire_t := 0.0
 
 const WEAPONS := [
 	{"id": "mg", "name": "АВТОМАТ", "model": "machinegun", "dmg": 16, "rate": 0.095, "spread": 0.02, "mag": 30, "reserve_max": 150, "range": 90.0, "auto": true, "sound": "mg_shot", "ads_fov": 58.0, "kick": 0.035, "scale": 0.42},
@@ -100,6 +103,8 @@ uniform float vignette_strength = 0.42;
 uniform float aberration = 0.0035;
 uniform float grain_strength = 0.045;
 uniform float zoom_center = 1.0;
+uniform float saturation = 1.16;
+uniform float contrast = 1.08;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -116,6 +121,11 @@ void fragment() {
 	float gg = texture(screen_tex, mix(uv, duv, 1.0)).g;
 	float bb = texture(screen_tex, mix(uv, duv, 1.0) - normalize(c + vec2(0.0001)) * ab).b;
 	vec3 col = vec3(rr, gg, bb);
+	col = (col - 0.5) * contrast + 0.5;
+	float luma = dot(col, vec3(0.299, 0.587, 0.114));
+	col = mix(vec3(luma), col, saturation);
+	col += vec3(-0.006, 0.002, 0.012) * (1.0 - smoothstep(0.0, 0.6, luma));
+	col += vec3(0.03, 0.018, -0.012) * smoothstep(0.55, 1.0, luma);
 	float vig = 1.0 - vignette_strength * smoothstep(0.35, 0.95, r);
 	col *= vig;
 	float g = (hash(uv * vec2(1920.0, 1080.0) + vec2(TIME * 61.7, TIME * 12.9)) - 0.5) * grain_strength;
@@ -132,6 +142,8 @@ void fragment() {
 	lens.material.set_shader_parameter("aberration", 0.0035)
 	lens.material.set_shader_parameter("grain_strength", 0.045)
 	lens.material.set_shader_parameter("zoom_center", 1.0)
+	lens.material.set_shader_parameter("saturation", 1.16)
+	lens.material.set_shader_parameter("contrast", 1.08)
 	layer.add_child(lens)
 
 func _physics_process(delta: float) -> void:
@@ -141,6 +153,10 @@ func _physics_process(delta: float) -> void:
 			main.hud.update_death(ceilf(maxf(death_timer, 0.0)))
 		return
 	regen_t -= delta
+	if spawn_protect > 0.0:
+		spawn_protect -= delta
+	if last_fire_t > 0.0:
+		last_fire_t -= delta
 	if regen_t <= 0.0 and health < 100:
 		health = minf(100.0, health + 9.0 * delta)
 	fire_cd -= delta
@@ -168,6 +184,11 @@ func _physics_process(delta: float) -> void:
 		cam.v_offset = 0.0
 	if main.hud != null:
 		main.hud.update_health(health)
+		main.hud.update_protect(spawn_protect)
+
+func last_heard_shot(from_pos: Vector3) -> void:
+	last_fire_pos = from_pos
+	last_fire_t = 4.0
 
 func _look(delta: float) -> void:
 	var sens: float = 0.0042 * main.settings["sensitivity"]
@@ -219,6 +240,8 @@ func _try_fire() -> void:
 	var w: Dictionary = WEAPONS[weapon_idx]
 	if fire_cd > 0.0 or reload_t > 0.0:
 		return
+	if spawn_protect > 0.0:
+		spawn_protect = 0.0
 	if ammo <= 0:
 		Sfx.play("click", -8.0)
 		fire_cd = 0.35
@@ -238,6 +261,8 @@ func _try_fire() -> void:
 	cam_shake = maxf(cam_shake, w["kick"] * 6.0)
 	var from := cam.global_position
 	var fwd := -cam.global_transform.basis.z
+	last_fire_pos = from + fwd * 25.0
+	last_fire_t = 3.0
 	var muzzle_pos := muzzle.global_position if muzzle.is_inside_tree() else from
 	main.fx.muzzle_flash(muzzle_pos, self)
 	var pellets: int = w.get("pellets", 1)
@@ -257,17 +282,21 @@ func _hitscan(from: Vector3, dir: Vector3, dmg: float, max_range: float) -> void
 	if not hit.is_empty():
 		end = hit["position"]
 		var col: Node = hit["collider"]
-		if col.has_method("take_damage") and col != self and col.get("team") == null:
-			var headshot := false
-			if col is CharacterBody3D:
-				headshot = (end.y - col.global_position.y) > 1.45
-			var d := dmg
-			if WEAPONS[weapon_idx]["id"] == "sg":
-				d *= clampf(1.0 - from.distance_to(end) / 36.0, 0.25, 1.0)
-		elif col.has_method("take_damage") and col.get("team") != null and col.get("team") != 0:
-			col.take_damage(dmg, dir, from)
-			main.hud.show_hitmarker(false)
-			main.fx.blood(end)
+		if col != self and col.has_method("take_damage") and col.get("team") != null:
+			if col.get("team") != TEAM_BLUE:
+				var d := dmg
+				var dist := from.distance_to(end)
+				if WEAPONS[weapon_idx]["id"] == "sg":
+					d *= clampf(1.0 - dist / 36.0, 0.25, 1.0)
+				var headshot: bool = (end.y - col.global_position.y) > 1.5
+				if headshot:
+					d *= 2.0
+				col.take_damage(d, dir, from)
+				if main.hud != null:
+					main.hud.show_hitmarker(headshot)
+				main.fx.blood(end)
+			else:
+				main.fx.blood(end)
 		else:
 			main.fx.impact(end, hit["normal"])
 	main.fx.tracer(muzzle.global_position if muzzle.is_inside_tree() else from + dir, end)
@@ -287,7 +316,7 @@ func cycle_weapon() -> void:
 	Sfx.play("click", -6.0)
 
 func take_damage(dmg: float, from_dir: Vector3, from_pos: Vector3) -> void:
-	if not alive:
+	if not alive or spawn_protect > 0.0:
 		return
 	health -= dmg
 	regen_t = 5.0

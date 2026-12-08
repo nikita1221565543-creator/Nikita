@@ -30,10 +30,13 @@ var respawn_timer := 0.0
 var target_enemy: Node3D = null
 var marker: MeshInstance3D
 var dmg_flash := 0.0
+var spawn_protect := 0.0
+var investigate_pos := Vector3.ZERO
+var investigate_t := 0.0
 const WEAPONS := {
-	"rifle": {"model": "machinegun", "dmg": 14, "rate": 0.11, "spread": 0.028, "mag": 30, "range": 70.0, "sound": "mg_shot", "burst": [3, 7]},
-	"shotgun": {"model": "shotgunShort", "dmg": 11, "pellets": 6, "rate": 0.95, "spread": 0.06, "mag": 6, "range": 30.0, "sound": "shotgun_shot", "burst": [1, 1]},
-	"sniper": {"model": "sniper", "dmg": 60, "rate": 1.6, "spread": 0.006, "mag": 5, "range": 110.0, "sound": "sniper_shot", "burst": [1, 1]},
+	"rifle": {"model": "machinegun", "dmg": 12, "rate": 0.11, "spread": 0.028, "mag": 30, "range": 70.0, "engage": 45.0, "wscale": 0.6, "sound": "mg_shot", "burst": [3, 7]},
+	"shotgun": {"model": "shotgunShort", "dmg": 10, "pellets": 6, "rate": 0.95, "spread": 0.06, "mag": 6, "range": 30.0, "engage": 24.0, "wscale": 0.58, "sound": "shotgun_shot", "burst": [1, 1]},
+	"sniper": {"model": "sniper", "dmg": 55, "rate": 1.6, "spread": 0.006, "mag": 5, "range": 110.0, "engage": 80.0, "wscale": 0.5, "sound": "sniper_shot", "burst": [1, 1]},
 }
 var weapon_id := "rifle"
 var ammo := 30
@@ -41,59 +44,31 @@ var reload_t := 0.0
 
 func setup(id: String, rng: RandomNumberGenerator) -> void:
 	char_id = id
-	weapon_id = ["rifle", "rifle", "shotgun", "sniper"][rng.randi() % 4]
+	weapon_id = ["rifle", "rifle", "rifle", "shotgun", "sniper"][rng.randi() % 5]
 	ammo = WEAPONS[weapon_id]["mag"]
 	_build_model()
 	_build_collider()
 	target_point_pos = Vector3.ZERO
-	fire_cd = rng.randf_range(0.3, 1.5)
+	fire_cd = rng.randf_range(1.0, 2.0)
 	think_cd = rng.randf_range(0.0, 0.4)
+	spawn_protect = 2.5
 
 func _build_model() -> void:
-	var ps: PackedScene = load("res://models/characters/%s.glb" % char_id)
+	var ps: PackedScene = load("res://models/characters/soldier.glb")
 	model = ps.instantiate()
 	add_child(model)
-	model.scale = Vector3.ONE * 1.62
-	anim = model.get_node_or_null("AnimationPlayer")
+	model.scale = Vector3.ONE * rng_scale()
+	anim = _find_anim_player(model)
 	if anim != null:
-		if anim.has_animation("idle"):
-			anim.get_animation("idle").loop_mode = Animation.LOOP_LINEAR
-		if anim.has_animation("walk"):
-			anim.get_animation("walk").loop_mode = Animation.LOOP_LINEAR
-		if anim.has_animation("sprint"):
-			anim.get_animation("sprint").loop_mode = Animation.LOOP_LINEAR
-		anim.play("idle")
+		for a in ["Idle", "Walk", "Run"]:
+			if anim.has_animation(a):
+				anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+		if anim.has_animation("Idle"):
+			anim.play("Idle")
 	var skel: Skeleton3D = _find_skeleton(model)
 	if skel != null:
-		var arm_idx := skel.find_bone("arm-right")
-		if arm_idx >= 0:
-			var ba := BoneAttachment3D.new()
-			ba.bone_name = skel.get_bone_name(arm_idx)
-			skel.add_child(ba)
-			var wps: PackedScene = load("res://models/weapons/%s.glb" % WEAPONS[weapon_id]["model"])
-			gun = Node3D.new()
-			ba.add_child(gun)
-			var gm: Node3D = wps.instantiate()
-			gm.scale = Vector3.ONE * 0.55
-			gm.rotation_degrees = Vector3(-90, 0, 0)
-			gm.position = Vector3(0, -0.1, 0)
-			gun.add_child(gm)
-		var head_idx := skel.find_bone("head")
-		if head_idx >= 0:
-			head_bone = BoneAttachment3D.new()
-			head_bone.bone_name = skel.get_bone_name(head_idx)
-			skel.add_child(head_bone)
-			helmet = MeshInstance3D.new()
-			var hm := SphereMesh.new()
-			hm.radius = 0.16
-			hm.height = 0.3
-			helmet.mesh = hm
-			var hmat := StandardMaterial3D.new()
-			hmat.albedo_color = Color(0.15, 0.35, 0.8) if team == TEAM_BLUE else Color(0.75, 0.15, 0.1)
-			hmat.roughness = 0.5
-			helmet.material_override = hmat
-			helmet.position = Vector3(0, 0.08, 0)
-			head_bone.add_child(helmet)
+		_attach_gun(skel)
+	_team_tint(model)
 	marker = MeshInstance3D.new()
 	var mm := QuadMesh.new()
 	mm.size = Vector2(0.5, 0.25)
@@ -106,7 +81,78 @@ func _build_model() -> void:
 	mmat.no_depth_test = true
 	marker.material_override = mmat
 	add_child(marker)
-	marker.position = Vector3(0, 2.35, 0)
+	marker.position = Vector3(0, 2.1, 0)
+
+func rng_scale() -> float:
+	return randf_range(0.97, 1.04)
+
+func _find_anim_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node
+	for ch in node.get_children():
+		var r := _find_anim_player(ch)
+		if r != null:
+			return r
+	return null
+
+func _attach_gun(skel: Skeleton3D) -> void:
+	var hand_idx := skel.find_bone("mixamorig_RightHand")
+	if hand_idx < 0:
+		return
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = skel.get_bone_name(hand_idx)
+	skel.add_child(ba)
+	gun = Node3D.new()
+	ba.add_child(gun)
+	var rest: Transform3D = skel.get_bone_global_rest(hand_idx)
+	var brot := Basis(rest.basis.get_rotation_quaternion())
+	var inv := brot.inverse()
+	var fwd_b: Vector3 = inv * Vector3(0, 1, 0)
+	var up_b: Vector3 = inv * Vector3(0, 0, 1)
+	var right_b := up_b.cross(fwd_b).normalized()
+	up_b = fwd_b.cross(right_b).normalized()
+	fwd_b = fwd_b.normalized()
+	gun.transform = Transform3D(Basis(right_b, up_b, fwd_b), Vector3.ZERO)
+	var chain_scale := 1.0
+	var n: Node = skel
+	while n != null and n != self:
+		if n is Node3D:
+			chain_scale *= (n as Node3D).transform.basis.get_scale().x
+		n = n.get_parent()
+	if chain_scale <= 0.0001:
+		chain_scale = 0.01
+	var wps: PackedScene = load("res://models/weapons/%s.glb" % WEAPONS[weapon_id]["model"])
+	var gm: Node3D = wps.instantiate()
+	gm.scale = Vector3.ONE * (WEAPONS[weapon_id]["wscale"] / chain_scale)
+	gm.position = Vector3(0, 0, 0)
+	gun.add_child(gm)
+
+func _team_tint(root_node: Node) -> void:
+	var tint := Color(0.5, 0.65, 1.0) if team == TEAM_BLUE else Color(1.0, 0.45, 0.38)
+	_mats_done = {}
+	_tint_walk(root_node, tint)
+
+var _mats_done := {}
+
+func _tint_walk(node: Node, tint: Color) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for i in mi.mesh.get_surface_count():
+				var mat := mi.get_active_material(i)
+				if mat == null:
+					continue
+				var target: Material = mat
+				if not _mats_done.has(mat):
+					target = mat.duplicate()
+					mi.set_surface_override_material(i, target)
+					_mats_done[mat] = true
+					_mats_done[target] = true
+				if target is StandardMaterial3D:
+					var sm: StandardMaterial3D = target
+					sm.albedo_color = sm.albedo_color.lerp(tint, 0.38)
+	for ch in node.get_children():
+		_tint_walk(ch, tint)
 
 func _find_skeleton(node: Node) -> Skeleton3D:
 	if node is Skeleton3D:
@@ -141,6 +187,8 @@ func revive_visual() -> void:
 	crouching = false
 	respawn_timer = 0.0
 	target_enemy = null
+	spawn_protect = 2.5
+	investigate_t = 0.0
 
 func die(killer_dir: Vector3) -> void:
 	if not alive:
@@ -163,10 +211,12 @@ func die(killer_dir: Vector3) -> void:
 		main.soldier_died(self)
 
 func take_damage(dmg: float, from_dir: Vector3, from_pos: Vector3) -> void:
-	if not alive:
+	if not alive or spawn_protect > 0.0:
 		return
 	health -= dmg
 	dmg_flash = 0.25
+	last_hit_pos = from_pos
+	last_hit_t = 4.0
 	if main != null and "fx" in main:
 		main.fx.blood(global_position + Vector3(0, 1.2, 0))
 	Sfx.play3d("flesh_hit", global_position, -8.0)
@@ -174,6 +224,9 @@ func take_damage(dmg: float, from_dir: Vector3, from_pos: Vector3) -> void:
 		die(from_dir)
 	else:
 		has_cover = false
+
+var last_hit_pos := Vector3.ZERO
+var last_hit_t := 0.0
 
 func _physics_process(delta: float) -> void:
 	if not alive:
@@ -184,6 +237,12 @@ func _physics_process(delta: float) -> void:
 	velocity.y -= GRAVITY * delta
 	if is_on_floor() and velocity.y < 0:
 		velocity.y = 0
+	if spawn_protect > 0.0:
+		spawn_protect -= delta
+	if last_hit_t > 0.0:
+		last_hit_t -= delta
+	if investigate_t > 0.0:
+		investigate_t -= delta
 	think_cd -= delta
 	fire_cd -= delta
 	if reload_t > 0.0:
@@ -197,20 +256,41 @@ func _physics_process(delta: float) -> void:
 	_animate(delta)
 
 func _think() -> void:
+	if main != null and main.match_time < main.GRACE_TIME and team == TEAM_RED:
+		target_enemy = null
+		if target_point_pos == Vector3.ZERO or global_position.distance_to(target_point_pos) < 4.0:
+			var home: Vector3 = main.map_root.pick_spawn(team)
+			target_point_pos = home + Vector3(randf_range(-8, 8), 0, randf_range(-8, 8))
+		return
 	var enemies := _visible_enemies()
+	var prev_target := target_enemy
 	target_enemy = null
 	var best := 1e9
+	var engage: float = WEAPONS[weapon_id]["engage"]
 	for e in enemies:
 		var d: float = global_position.distance_to(e.global_position)
-		if d < best:
+		if d < best and d <= engage:
 			best = d
 			target_enemy = e
+	if target_enemy != null and prev_target == null:
+		fire_cd = maxf(fire_cd, randf_range(0.7, 1.4))
 	if target_enemy != null and health < 45 and not has_cover and rng_cover_chance():
 		cover_pos = _find_cover(target_enemy.global_position)
 		has_cover = true
 	elif has_cover and health > 70:
 		has_cover = false
-	if target_point_pos == Vector3.ZERO or global_position.distance_to(target_point_pos) < 3.0:
+	if last_hit_t > 0.0 and target_enemy == null:
+		investigate_pos = last_hit_pos
+		investigate_t = 4.0
+		last_hit_t = 0.0
+	if team == TEAM_BLUE and main != null and main.player != null and is_instance_valid(main.player):
+		var pl: CharacterBody3D = main.player
+		if pl.get("last_fire_t") != null and pl.last_fire_t > 0.0 and target_enemy == null and global_position.distance_to(pl.global_position) < 45.0:
+			investigate_pos = pl.last_fire_pos
+			investigate_t = 4.0
+	if investigate_t > 0.0:
+		target_point_pos = investigate_pos + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
+	elif target_point_pos == Vector3.ZERO or global_position.distance_to(target_point_pos) < 3.0:
 		target_point_pos = _pick_goal()
 
 func rng_cover_chance() -> bool:
@@ -239,7 +319,7 @@ func _visible_enemies() -> Array:
 	var eye := global_position + Vector3(0, 1.5, 0)
 	for c in candidates:
 		var d: float = global_position.distance_to(c.global_position)
-		if d > 75.0:
+		if d > 50.0:
 			continue
 		var to: Vector3 = (c.global_position + Vector3(0, 1.0, 0)) - eye
 		var q := PhysicsRayQueryParameters3D.create(eye, eye + to, 1)
@@ -368,19 +448,35 @@ func _fire_at(enemy: Node3D, w: Dictionary) -> void:
 	var from := global_position + Vector3(0, 1.45, 0)
 	var aim: Vector3 = enemy.global_position + Vector3(0, 1.1, 0)
 	var d: float = from.distance_to(aim)
-	var err := (1.0 - skill) * 0.045 + d * 0.0009
+	var err := (1.0 - skill) * 0.06 + d * 0.0017
 	if crouching:
 		err *= 0.6
+	var falloff := 1.0
+	if weapon_id != "shotgun":
+		falloff = clampf(1.0 - d / 140.0, 0.45, 1.0)
 	var pellets: int = w.get("pellets", 1)
 	for i in pellets:
 		var dir := (aim - from).normalized()
 		dir = dir.rotated(Vector3.UP, randf_range(-w["spread"] - err, w["spread"] + err))
 		dir = dir.rotated(Vector3(1, 0, 0), randf_range(-(w["spread"] + err), w["spread"] + err))
-		_hitscan(from, dir, w["dmg"], w["range"], self)
+		_hitscan(from, dir, w["dmg"] * falloff, w["range"], self)
 	Sfx.play3d(w["sound"], from, -6.0, randf_range(0.9, 1.1), 90.0)
 	if main != null and "fx" in main:
 		var gmuzzle := from + (-global_transform.basis.z) * 0.8 + Vector3(0, -0.1, 0)
 		main.fx.muzzle_flash(gmuzzle, self)
+	_alert_allies(enemy)
+
+func _alert_allies(enemy: Node3D) -> void:
+	if main == null:
+		return
+	for s in main.soldiers:
+		if is_instance_valid(s) and s != self and s.team == team and s.health > 0 and s.target_enemy == null:
+			if global_position.distance_to(s.global_position) < 40.0:
+				s.last_hit_pos = enemy.global_position
+				s.last_hit_t = 3.0
+	if team == TEAM_RED and main.player != null and is_instance_valid(main.player) and main.player.alive:
+		if global_position.distance_to(main.player.global_position) < 40.0:
+			main.player.last_heard_shot(global_position)
 
 func _hitscan(from: Vector3, dir: Vector3, dmg: float, max_range: float, shooter: Node3D) -> void:
 	var space := get_world_3d().direct_space_state
@@ -411,16 +507,14 @@ func _animate(_delta: float) -> void:
 	if anim == null:
 		return
 	var hv := Vector2(velocity.x, velocity.z).length()
-	var next := "idle"
-	if crouching and hv < 0.5:
-		next = "crouch"
-	elif hv > 4.4:
-		next = "sprint"
+	var next := "Idle"
+	if hv > 4.4:
+		next = "Run"
 	elif hv > 0.6:
-		next = "walk"
+		next = "Walk"
 	if anim.current_animation != next and anim.has_animation(next):
-		anim.play(next, 0.18)
-	if next == "walk" or next == "sprint":
-		anim.speed_scale = clampf(hv / 4.0, 0.7, 1.6)
+		anim.play(next, 0.22)
+	if next == "Walk" or next == "Run":
+		anim.speed_scale = clampf(hv / 4.2, 0.75, 1.5)
 	else:
 		anim.speed_scale = 1.0

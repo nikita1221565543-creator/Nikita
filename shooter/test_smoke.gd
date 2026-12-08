@@ -41,11 +41,18 @@ func _process(_delta: float) -> bool:
 			else:
 				red += 1
 		_check(blue == 4 and red == 6, "teams 4 vs 6")
+		var s0 = soldiers[0]
+		_check(s0.gun != null, "soldier has weapon in hands")
+		_check(s0.anim != null and s0.anim.current_animation != "", "soldier animated: " + str(s0.anim.current_animation if s0.anim != null else "null"))
+		_check(s0.spawn_protect > 0.0, "bot spawn protect active")
+		var gp: Vector3 = s0.gun.global_position - s0.global_position
+		_check(gp.y > 0.5 and gp.y < 1.6, "gun at hand height, y=" + str(snapped(gp.y, 0.1)))
 	elif frames == 80:
 		var player = main_node.get("player")
 		if player != null:
 			var y: float = player.global_position.y
 			_check(y > 0.0 and y < 3.0, "player on ground, y=" + str(snapped(y, 0.1)))
+			_check(player.spawn_protect > 0.0, "player spawn protect active")
 			player.firing = true
 	elif frames == 130:
 		var player = main_node.get("player")

@@ -19,6 +19,8 @@ var soldiers: Array = []
 var points: Array = []
 var tickets := [40, 40]
 var state := "menu"
+var match_time := 0.0
+const GRACE_TIME := 5.0
 var menu_cam: Camera3D
 var menu_angle := 0.0
 var settings := {"sensitivity": 1.0, "shadows": true, "fx_quality": 1.0}
@@ -31,26 +33,36 @@ func _ready() -> void:
 	var e := Environment.new()
 	var sky := Sky.new()
 	var mat := ProceduralSkyMaterial.new()
-	mat.sky_top_color = Color(0.36, 0.47, 0.62)
-	mat.sky_horizon_color = Color(0.71, 0.72, 0.72)
-	mat.ground_bottom_color = Color(0.28, 0.27, 0.24)
-	mat.ground_horizon_color = Color(0.65, 0.64, 0.61)
+	mat.sky_top_color = Color(0.25, 0.38, 0.60)
+	mat.sky_horizon_color = Color(0.78, 0.72, 0.62)
+	mat.ground_bottom_color = Color(0.30, 0.27, 0.22)
+	mat.ground_horizon_color = Color(0.70, 0.65, 0.55)
 	mat.sun_angle_max = 30.0
+	mat.sky_energy_multiplier = 1.1
 	sky.sky_material = mat
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = 1.15
+	e.ambient_light_energy = 1.0
+	e.ambient_light_sky_contribution = 1.0
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.tonemap_exposure = 1.08
 	env.environment = e
 	add_child(env)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-52, -32, 0)
-	sun.light_energy = 1.25
-	sun.light_color = Color(1.0, 0.96, 0.88)
+	sun.rotation_degrees = Vector3(-46, -38, 0)
+	sun.light_energy = 1.45
+	sun.light_color = Color(1.0, 0.93, 0.82)
 	sun.shadow_enabled = settings["shadows"]
-	sun.directional_shadow_max_distance = 90.0
+	sun.directional_shadow_max_distance = 95.0
+	sun.shadow_blur = 1.4
 	add_child(sun)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-24, 142, 0)
+	fill.light_energy = 0.22
+	fill.light_color = Color(0.65, 0.74, 0.92)
+	fill.shadow_enabled = false
+	add_child(fill)
 	fx = FxScript.new()
 	fx.name = "Fx"
 	add_child(fx)
@@ -87,6 +99,7 @@ func start_match() -> void:
 	if state != "menu":
 		return
 	state = "playing"
+	match_time = 0.0
 	tickets = [40, 40]
 	for p in points:
 		p.owner_team = -1
@@ -108,17 +121,17 @@ func _spawn_units() -> void:
 	player.main = self
 	add_child(player)
 	player.setup()
+	player.spawn_protect = 5.0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261208
-	var chars := ["character-male-a", "character-male-b", "character-male-c", "character-male-d", "character-male-e", "character-male-f", "character-female-a", "character-female-b", "character-female-c", "character-female-d"]
 	var blue_spawns: Array = map_root.blue_spawns
 	var red_spawns: Array = map_root.red_spawns
 	for i in 4:
-		var s := _make_soldier(TEAM_BLUE, chars[i % chars.size()], ALLY_NAMES[i], rng)
+		var s := _make_soldier(TEAM_BLUE, "vanguard", ALLY_NAMES[i], rng)
 		s.global_position = blue_spawns[i % blue_spawns.size()]
 		soldiers.append(s)
 	for i in 6:
-		var s := _make_soldier(TEAM_RED, chars[(i + 4) % chars.size()], ENEMY_NAMES[i], rng)
+		var s := _make_soldier(TEAM_RED, "vanguard", ENEMY_NAMES[i], rng)
 		s.global_position = red_spawns[i % red_spawns.size()]
 		soldiers.append(s)
 
@@ -149,6 +162,7 @@ func soldier_died(s: CharacterBody3D) -> void:
 func _physics_process(delta: float) -> void:
 	if state != "playing":
 		return
+	match_time += delta
 	for p in points:
 		var blue := 0
 		var red := 0
@@ -237,6 +251,7 @@ func respawn_player() -> void:
 	player.velocity = Vector3.ZERO
 	player.health = 100
 	player.alive = true
+	player.spawn_protect = 4.0
 	player.revive_visual()
 	Sfx.play("respawn", -6.0)
 
@@ -248,6 +263,7 @@ func respawn_soldier(s: CharacterBody3D) -> void:
 	s.velocity = Vector3.ZERO
 	s.health = 100
 	s.alive = true
+	s.spawn_protect = 2.5
 	s.revive_visual()
 
 func _update_hud_points() -> void:

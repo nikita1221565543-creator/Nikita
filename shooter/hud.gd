@@ -17,6 +17,7 @@ var weapon_btn: Control
 var health_bar: ColorRect
 var health_bar_bg: ColorRect
 var health_label: Label
+var protect_label: Label
 var ammo_label: Label
 var weapon_label: Label
 var point_a: Label
@@ -195,6 +196,12 @@ func _build_hud() -> void:
 	health_label.add_theme_font_size_override("font_size", 16)
 	health_label.add_theme_color_override("font_color", Color(0.9, 0.92, 0.9))
 	root.add_child(health_label)
+	protect_label = Label.new()
+	protect_label.position = Vector2(24, 505)
+	protect_label.add_theme_font_size_override("font_size", 15)
+	protect_label.add_theme_color_override("font_color", Color(0.55, 0.85, 1.0))
+	protect_label.visible = false
+	root.add_child(protect_label)
 	ammo_label = Label.new()
 	ammo_label.position = Vector2(700, 440)
 	ammo_label.add_theme_font_size_override("font_size", 34)
@@ -389,6 +396,15 @@ func update_health(hp: float) -> void:
 		health_bar.size.x = 246.0 * clampf(hp / 100.0, 0.0, 1.0)
 		health_bar.color = Color(0.25, 0.85, 0.35) if hp > 40 else Color(0.9, 0.25, 0.15)
 		health_label.text = "ЗДОРОВЬЕ " + str(int(hp))
+
+func update_protect(t: float) -> void:
+	if protect_label == null:
+		return
+	if t > 0.0:
+		protect_label.visible = true
+		protect_label.text = "ЗАЩИТА СПАВНА: " + str(int(ceilf(t))) + " с — вы неуязвимы, пока не выстрелите"
+	else:
+		protect_label.visible = false
 
 func update_ammo(mag: int, reserve: int) -> void:
 	if ammo_label == null:
