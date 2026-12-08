@@ -1,0 +1,65 @@
+extends SceneTree
+
+var frames := 0
+var main_node: Node
+var failures := 0
+
+func _initialize() -> void:
+	var ps: PackedScene = load("res://main.tscn")
+	main_node = ps.instantiate()
+	root.add_child(main_node)
+	print("SMOKE: scene loaded")
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("SMOKE OK: ", msg)
+	else:
+		failures += 1
+		push_error("SMOKE FAIL: " + msg)
+
+func _process(_delta: float) -> bool:
+	frames += 1
+	if frames == 15:
+		main_node.call("_on_start", "sedan")
+	elif frames == 20:
+		var controls: Dictionary = main_node.get("controls")
+		controls["gas"] = true
+	elif frames == 260:
+		var controls: Dictionary = main_node.get("controls")
+		controls["gas"] = false
+		var car = main_node.get("car")
+		_check(car != null, "sedan spawned")
+		if car != null:
+			var speed: float = car.call("get_speed_kmh")
+			print("SMOKE: sedan speed = ", speed)
+			_check(speed > 15.0, "sedan accelerates, got " + str(speed))
+			car.call("deform_at", Vector3(1.2, 0.6, -1.5), 1.2)
+			_check(car.get("damage") >= 0.0, "deform_at runs without error")
+	elif frames == 270:
+		main_node.get("controls")["brake"] = true
+	elif frames == 330:
+		main_node.get("controls")["brake"] = false
+		main_node.call("_on_start", "truck")
+	elif frames == 335:
+		main_node.get("controls")["gas"] = true
+	elif frames == 560:
+		main_node.get("controls")["gas"] = false
+		var car = main_node.get("car")
+		_check(car != null, "truck spawned")
+		if car != null:
+			var speed: float = car.call("get_speed_kmh")
+			print("SMOKE: truck speed = ", speed)
+			_check(speed > 8.0, "truck accelerates, got " + str(speed))
+			var wheels: Array = car.get("_wheels")
+			_check(wheels.size() == 6, "truck has 6 wheels, got " + str(wheels.size()))
+		main_node.call("_on_menu")
+	elif frames == 570:
+		_check(main_node.get("preview") != null, "preview car spawned in menu")
+		print("SMOKE: failures = ", failures)
+		if failures == 0:
+			print("SMOKE RESULT: ALL PASSED")
+		else:
+			print("SMOKE RESULT: FAILED")
+		quit(1 if failures > 0 else 0)
+		return true
+	return false
