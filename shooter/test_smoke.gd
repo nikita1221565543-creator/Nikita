@@ -32,7 +32,7 @@ func _process(_delta: float) -> bool:
 			_check(player.health > 0, "player alive")
 			_check(main_node.get("menu_root") == null, "menu closed")
 		var soldiers: Array = main_node.get("soldiers")
-		_check(soldiers.size() == 10, "10 bots spawned, got " + str(soldiers.size()))
+		_check(soldiers.size() == 11, "11 bots spawned, got " + str(soldiers.size()))
 		var blue := 0
 		var red := 0
 		for s in soldiers:
@@ -40,13 +40,21 @@ func _process(_delta: float) -> bool:
 				blue += 1
 			else:
 				red += 1
-		_check(blue == 4 and red == 6, "teams 4 vs 6")
+		_check(blue == 5 and red == 6, "teams 5 vs 6")
 		var s0 = soldiers[0]
 		_check(s0.gun != null, "soldier has weapon in hands")
 		_check(s0.anim != null and s0.anim.current_animation != "", "soldier animated: " + str(s0.anim.current_animation if s0.anim != null else "null"))
 		_check(s0.spawn_protect > 0.0, "bot spawn protect active")
 		var gp: Vector3 = s0.gun.global_position - s0.global_position
 		_check(gp.y > 0.5 and gp.y < 1.6, "gun at hand height, y=" + str(snapped(gp.y, 0.1)))
+		if player != null:
+			_check(player.body_model != null, "player has first-person body")
+			_check(player.body_anim != null and player.body_anim.current_animation != "", "player body animated: " + str(player.body_anim.current_animation if player.body_anim != null else "null"))
+			_check(player.body_skel != null, "player body skeleton found")
+			_check(player.body_gun != null, "player weapon attached to hand")
+			_check(player.muzzle != null and player.muzzle.is_inside_tree(), "player muzzle in tree")
+			var mpos: Vector3 = player.muzzle.global_position - player.global_position
+			_check(mpos.length() > 0.15 and mpos.length() < 1.2, "muzzle sane offset, len=" + str(snapped(mpos.length(), 0.01)))
 	elif frames == 80:
 		var player = main_node.get("player")
 		if player != null:

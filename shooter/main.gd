@@ -8,7 +8,7 @@ const FxScript := preload("res://fx.gd")
 
 const TEAM_BLUE := 0
 const TEAM_RED := 1
-const ALLY_NAMES := ["Алекс", "Гром", "Барс", "Сокол"]
+const ALLY_NAMES := ["Алекс", "Гром", "Барс", "Сокол", "Тайфун"]
 const ENEMY_NAMES := ["Волков", "Кобра", "Шакал", "Ворон", "Тайга", "Скат"]
 
 var fx: Node3D
@@ -54,7 +54,7 @@ func _ready() -> void:
 	sun.light_energy = 1.45
 	sun.light_color = Color(1.0, 0.93, 0.82)
 	sun.shadow_enabled = settings["shadows"]
-	sun.directional_shadow_max_distance = 95.0
+	sun.directional_shadow_max_distance = 55.0
 	sun.shadow_blur = 1.4
 	add_child(sun)
 	var fill := DirectionalLight3D.new()
@@ -126,7 +126,7 @@ func _spawn_units() -> void:
 	rng.seed = 20261208
 	var blue_spawns: Array = map_root.blue_spawns
 	var red_spawns: Array = map_root.red_spawns
-	for i in 4:
+	for i in 5:
 		var s := _make_soldier(TEAM_BLUE, "vanguard", ALLY_NAMES[i], rng)
 		s.global_position = blue_spawns[i % blue_spawns.size()]
 		soldiers.append(s)

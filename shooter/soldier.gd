@@ -34,9 +34,9 @@ var spawn_protect := 0.0
 var investigate_pos := Vector3.ZERO
 var investigate_t := 0.0
 const WEAPONS := {
-	"rifle": {"model": "machinegun", "dmg": 12, "rate": 0.11, "spread": 0.028, "mag": 30, "range": 70.0, "engage": 45.0, "wscale": 0.6, "sound": "mg_shot", "burst": [3, 7]},
-	"shotgun": {"model": "shotgunShort", "dmg": 10, "pellets": 6, "rate": 0.95, "spread": 0.06, "mag": 6, "range": 30.0, "engage": 24.0, "wscale": 0.58, "sound": "shotgun_shot", "burst": [1, 1]},
-	"sniper": {"model": "sniper", "dmg": 55, "rate": 1.6, "spread": 0.006, "mag": 5, "range": 110.0, "engage": 80.0, "wscale": 0.5, "sound": "sniper_shot", "burst": [1, 1]},
+	"rifle": {"model": "machinegun", "dmg": 12, "rate": 0.11, "spread": 0.028, "mag": 30, "range": 70.0, "engage": 45.0, "wscale": 0.5, "sound": "mg_shot", "burst": [3, 7]},
+	"shotgun": {"model": "shotgunShort", "dmg": 10, "pellets": 6, "rate": 0.95, "spread": 0.06, "mag": 6, "range": 30.0, "engage": 24.0, "wscale": 0.46, "sound": "shotgun_shot", "burst": [1, 1]},
+	"sniper": {"model": "sniper", "dmg": 55, "rate": 1.6, "spread": 0.006, "mag": 5, "range": 110.0, "engage": 80.0, "wscale": 0.42, "sound": "sniper_shot", "burst": [1, 1]},
 }
 var weapon_id := "rifle"
 var ammo := 30
@@ -52,6 +52,7 @@ func setup(id: String, rng: RandomNumberGenerator) -> void:
 	fire_cd = rng.randf_range(1.0, 2.0)
 	think_cd = rng.randf_range(0.0, 0.4)
 	spawn_protect = 2.5
+	follow_offset = Vector3(rng.randf_range(-5, 5), 0, rng.randf_range(-5, 5))
 
 func _build_model() -> void:
 	var ps: PackedScene = load("res://models/characters/soldier.glb")
@@ -68,7 +69,7 @@ func _build_model() -> void:
 	var skel: Skeleton3D = _find_skeleton(model)
 	if skel != null:
 		_attach_gun(skel)
-	_team_tint(model)
+		_gear(skel)
 	marker = MeshInstance3D.new()
 	var mm := QuadMesh.new()
 	mm.size = Vector2(0.5, 0.25)
@@ -124,35 +125,58 @@ func _attach_gun(skel: Skeleton3D) -> void:
 	var wps: PackedScene = load("res://models/weapons/%s.glb" % WEAPONS[weapon_id]["model"])
 	var gm: Node3D = wps.instantiate()
 	gm.scale = Vector3.ONE * (WEAPONS[weapon_id]["wscale"] / chain_scale)
-	gm.position = Vector3(0, 0, 0)
+	gm.position = Vector3(0, 0, 12.0)
 	gun.add_child(gm)
 
-func _team_tint(root_node: Node) -> void:
-	var tint := Color(0.5, 0.65, 1.0) if team == TEAM_BLUE else Color(1.0, 0.45, 0.38)
-	_mats_done = {}
-	_tint_walk(root_node, tint)
-
-var _mats_done := {}
-
-func _tint_walk(node: Node, tint: Color) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		if mi.mesh != null:
-			for i in mi.mesh.get_surface_count():
-				var mat := mi.get_active_material(i)
-				if mat == null:
-					continue
-				var target: Material = mat
-				if not _mats_done.has(mat):
-					target = mat.duplicate()
-					mi.set_surface_override_material(i, target)
-					_mats_done[mat] = true
-					_mats_done[target] = true
-				if target is StandardMaterial3D:
-					var sm: StandardMaterial3D = target
-					sm.albedo_color = sm.albedo_color.lerp(tint, 0.38)
-	for ch in node.get_children():
-		_tint_walk(ch, tint)
+func _gear(skel: Skeleton3D) -> void:
+	var head_idx := skel.find_bone("mixamorig_Head")
+	if head_idx >= 0:
+		var hb := BoneAttachment3D.new()
+		hb.bone_name = skel.get_bone_name(head_idx)
+		skel.add_child(hb)
+		var helmet := MeshInstance3D.new()
+		var hm := SphereMesh.new()
+		hm.radius = 0.135
+		hm.height = 0.17
+		helmet.mesh = hm
+		var hmat := StandardMaterial3D.new()
+		hmat.albedo_color = Color(0.13, 0.14, 0.11)
+		hmat.roughness = 0.75
+		helmet.material_override = hmat
+		helmet.scale = Vector3(1.0, 0.72, 1.1)
+		helmet.position = Vector3(0, 0.07, 0.0)
+		hb.add_child(helmet)
+		var stripe := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.16, 0.03, 0.24)
+		stripe.mesh = sm
+		var stmat := StandardMaterial3D.new()
+		stmat.albedo_color = Color(0.25, 0.5, 0.95) if team == TEAM_BLUE else Color(0.9, 0.25, 0.18)
+		stmat.roughness = 0.6
+		stripe.material_override = stmat
+		stripe.position = Vector3(0, 0.115, 0.0)
+		hb.add_child(stripe)
+	var chest_idx := skel.find_bone("mixamorig_Spine2")
+	if chest_idx >= 0:
+		var cb := BoneAttachment3D.new()
+		cb.bone_name = skel.get_bone_name(chest_idx)
+		skel.add_child(cb)
+		var vest := MeshInstance3D.new()
+		var vm := BoxMesh.new()
+		vm.size = Vector3(0.36, 0.42, 0.22)
+		vest.mesh = vm
+		var vmat := StandardMaterial3D.new()
+		vmat.albedo_color = Color(0.12, 0.13, 0.11)
+		vmat.roughness = 0.85
+		vest.material_override = vmat
+		vest.position = Vector3(0, 0.03, 0.05)
+		cb.add_child(vest)
+		var pack := MeshInstance3D.new()
+		pack.mesh = vm
+		pack.material_override = vmat
+		pack.scale = Vector3(0.9, 1.0, 0.8)
+		pack.position = Vector3(0, -0.02, -0.16)
+		cb.add_child(pack)
 
 func _find_skeleton(node: Node) -> Skeleton3D:
 	if node is Skeleton3D:
@@ -227,6 +251,7 @@ func take_damage(dmg: float, from_dir: Vector3, from_pos: Vector3) -> void:
 
 var last_hit_pos := Vector3.ZERO
 var last_hit_t := 0.0
+var follow_offset := Vector3.ZERO
 
 func _physics_process(delta: float) -> void:
 	if not alive:
@@ -290,6 +315,12 @@ func _think() -> void:
 			investigate_t = 4.0
 	if investigate_t > 0.0:
 		target_point_pos = investigate_pos + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
+	elif team == TEAM_BLUE and main != null and main.player != null and is_instance_valid(main.player) and main.player.health > 0:
+		var pd: float = global_position.distance_to(main.player.global_position)
+		if pd > 15.0:
+			target_point_pos = main.player.global_position + follow_offset
+		elif target_point_pos == Vector3.ZERO or global_position.distance_to(target_point_pos) < 3.0:
+			target_point_pos = global_position + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
 	elif target_point_pos == Vector3.ZERO or global_position.distance_to(target_point_pos) < 3.0:
 		target_point_pos = _pick_goal()
 

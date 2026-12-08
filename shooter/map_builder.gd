@@ -66,22 +66,22 @@ func _roads() -> void:
 	var dash := StandardMaterial3D.new()
 	dash.albedo_color = Color(0.85, 0.83, 0.72)
 	dash.roughness = 0.9
-	for i in 32:
+	for i in 14:
 		var d := MeshInstance3D.new()
 		var dm := BoxMesh.new()
 		dm.size = Vector3(2.4, 0.02, 0.25)
 		d.mesh = dm
 		d.material_override = dash
-		d.position = Vector3(-95.0 + i * 6.1, 0.07, 0)
+		d.position = Vector3(-95.0 + i * 14.6, 0.07, 0)
 		add_child(d)
 	for rx in [-30.0, 30.0]:
-		for i in 12:
+		for i in 8:
 			var d2 := MeshInstance3D.new()
 			var dm2 := BoxMesh.new()
 			dm2.size = Vector3(0.25, 0.02, 2.4)
 			d2.mesh = dm2
 			d2.material_override = dash
-			d2.position = Vector3(rx, 0.07, -36.0 + i * 6.4)
+			d2.position = Vector3(rx, 0.07, -36.0 + i * 10.1)
 			add_child(d2)
 
 func _noise_tex(c1: Color, c2: Color, size: int) -> ImageTexture:
@@ -361,9 +361,9 @@ func _north_camp() -> void:
 		tent.position = Vector3(-16.0 + i * 32.0, 0, -56)
 		add_child(tent)
 		_add_box_collider(body, Vector3(5.9, 3.5, 4.1), tent.position + Vector3(0, 1.75, 0), 0.0)
-	for i in 20:
+	for i in 12:
 		var fence := _prop("fence-fortified", 6.0)
-		fence.position = Vector3(-48.0 + i * 5.0, 1.55, -62)
+		fence.position = Vector3(-48.0 + i * 8.3, 1.55, -62)
 		add_child(fence)
 		_add_box_collider(body, Vector3(3.0, 3.1, 0.3), fence.position, 0.0)
 	for i in 5:
@@ -378,7 +378,7 @@ func _north_camp() -> void:
 	add_child(flag)
 
 func _edge_deco() -> void:
-	for i in 14:
+	for i in 10:
 		var x := rng.randf_range(-92, 92)
 		var z := rng.randf_range(-66, 66)
 		if absf(z) < 9.0:

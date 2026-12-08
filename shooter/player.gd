@@ -9,8 +9,11 @@ var alive := true
 var look_yaw := 0.0
 var look_pitch := 0.0
 var cam: Camera3D
-var rig: Node3D
-var gun_model: Node3D
+var body_model: Node3D
+var body_anim: AnimationPlayer
+var body_skel: Skeleton3D
+var body_mount: BoneAttachment3D
+var body_gun: Node3D
 var muzzle := Node3D.new()
 var flash_light: OmniLight3D
 var move_vec := Vector2.ZERO
@@ -23,9 +26,6 @@ var fire_cd := 0.0
 var ammo := 30
 var reserve := 120
 var reload_t := 0.0
-var recoil := Vector3.ZERO
-var sway := Vector2.ZERO
-var bob_t := 0.0
 var cam_shake := 0.0
 var regen_t := 0.0
 var footstep_t := 0.0
@@ -37,9 +37,9 @@ var last_fire_pos := Vector3.ZERO
 var last_fire_t := 0.0
 
 const WEAPONS := [
-	{"id": "mg", "name": "АВТОМАТ", "model": "machinegun", "dmg": 16, "rate": 0.095, "spread": 0.02, "mag": 30, "reserve_max": 150, "range": 90.0, "auto": true, "sound": "mg_shot", "ads_fov": 58.0, "kick": 0.035, "scale": 0.42},
-	{"id": "sg", "name": "ДРОБОВИК", "model": "shotgunShort", "dmg": 10, "pellets": 7, "rate": 0.9, "spread": 0.055, "mag": 6, "reserve_max": 40, "range": 34.0, "auto": false, "sound": "shotgun_shot", "ads_fov": 65.0, "kick": 0.09, "scale": 0.5},
-	{"id": "sn", "name": "СНАЙПЕРКА", "model": "sniper", "dmg": 90, "rate": 1.5, "spread": 0.004, "mag": 5, "reserve_max": 25, "range": 140.0, "auto": false, "sound": "sniper_shot", "ads_fov": 24.0, "kick": 0.12, "scale": 0.45},
+	{"id": "mg", "name": "АВТОМАТ", "model": "machinegun", "dmg": 16, "rate": 0.095, "spread": 0.02, "mag": 30, "reserve_max": 150, "range": 90.0, "auto": true, "sound": "mg_shot", "ads_fov": 58.0, "kick": 0.035, "scale": 0.5},
+	{"id": "sg", "name": "ДРОБОВИК", "model": "shotgunShort", "dmg": 10, "pellets": 7, "rate": 0.9, "spread": 0.055, "mag": 6, "reserve_max": 40, "range": 34.0, "auto": false, "sound": "shotgun_shot", "ads_fov": 65.0, "kick": 0.09, "scale": 0.46},
+	{"id": "sn", "name": "СНАЙПЕРКА", "model": "sniper", "dmg": 90, "rate": 1.5, "spread": 0.004, "mag": 5, "reserve_max": 25, "range": 140.0, "auto": false, "sound": "sniper_shot", "ads_fov": 24.0, "kick": 0.12, "scale": 0.42},
 ]
 
 func setup() -> void:
@@ -57,32 +57,139 @@ func setup() -> void:
 	cam.fov = 95.0
 	cam.near = 0.05
 	add_child(cam)
-	cam.position = Vector3(0, 1.62, 0)
+	cam.position = Vector3(0, 1.6, -0.15)
 	cam.current = true
-	rig = Node3D.new()
-	cam.add_child(rig)
-	rig.position = Vector3(0.26, -0.25, -0.52)
+	_build_body()
 	_build_weapon()
 	_build_lens()
 	Sfx.play("respawn", -8.0)
 
+func _build_body() -> void:
+	var ps: PackedScene = load("res://models/characters/soldier.glb")
+	body_model = ps.instantiate()
+	add_child(body_model)
+	body_anim = _find_anim_player(body_model)
+	if body_anim != null:
+		for a in ["Idle", "Walk", "Run"]:
+			if body_anim.has_animation(a):
+				body_anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+		if body_anim.has_animation("Idle"):
+			body_anim.play("Idle")
+	body_skel = _find_skeleton(body_model)
+	if body_skel != null:
+		_build_gear(body_skel)
+
+func _find_anim_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node
+	for ch in node.get_children():
+		var r := _find_anim_player(ch)
+		if r != null:
+			return r
+	return null
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node
+	for ch in node.get_children():
+		var r := _find_skeleton(ch)
+		if r != null:
+			return r
+	return null
+
+func _build_gear(skel: Skeleton3D) -> void:
+	var head_idx := skel.find_bone("mixamorig_Head")
+	if head_idx >= 0:
+		var hb := BoneAttachment3D.new()
+		hb.bone_name = skel.get_bone_name(head_idx)
+		skel.add_child(hb)
+		var helmet := MeshInstance3D.new()
+		var hm := SphereMesh.new()
+		hm.radius = 0.135
+		hm.height = 0.17
+		helmet.mesh = hm
+		var hmat := StandardMaterial3D.new()
+		hmat.albedo_color = Color(0.13, 0.14, 0.11)
+		hmat.roughness = 0.75
+		helmet.material_override = hmat
+		helmet.scale = Vector3(1.0, 0.72, 1.1)
+		helmet.position = Vector3(0, 0.07, 0.0)
+		hb.add_child(helmet)
+		var stripe := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(0.16, 0.03, 0.24)
+		stripe.mesh = sm
+		var stmat := StandardMaterial3D.new()
+		stmat.albedo_color = Color(0.25, 0.5, 0.95)
+		stmat.roughness = 0.6
+		stripe.material_override = stmat
+		stripe.position = Vector3(0, 0.115, 0.0)
+		hb.add_child(stripe)
+	var chest_idx := skel.find_bone("mixamorig_Spine2")
+	if chest_idx >= 0:
+		var cb := BoneAttachment3D.new()
+		cb.bone_name = skel.get_bone_name(chest_idx)
+		skel.add_child(cb)
+		var vest := MeshInstance3D.new()
+		var vm := BoxMesh.new()
+		vm.size = Vector3(0.36, 0.42, 0.22)
+		vest.mesh = vm
+		var vmat := StandardMaterial3D.new()
+		vmat.albedo_color = Color(0.12, 0.13, 0.11)
+		vmat.roughness = 0.85
+		vest.material_override = vmat
+		vest.position = Vector3(0, 0.03, 0.05)
+		cb.add_child(vest)
+		var pack := MeshInstance3D.new()
+		pack.mesh = vm
+		pack.material_override = vmat
+		pack.scale = Vector3(0.9, 1.0, 0.8)
+		pack.position = Vector3(0, -0.02, -0.16)
+		cb.add_child(pack)
+
 func _build_weapon() -> void:
-	if gun_model != null:
-		gun_model.queue_free()
+	if body_mount != null:
+		body_mount.queue_free()
+		body_mount = null
+	body_gun = null
 	var w: Dictionary = WEAPONS[weapon_idx]
 	ammo = w["mag"]
 	reserve = w["reserve_max"]
+	if body_skel == null:
+		return
+	var hand_idx := body_skel.find_bone("mixamorig_RightHand")
+	if hand_idx < 0:
+		return
+	body_mount = BoneAttachment3D.new()
+	body_mount.bone_name = body_skel.get_bone_name(hand_idx)
+	body_skel.add_child(body_mount)
+	body_gun = Node3D.new()
+	body_mount.add_child(body_gun)
+	var rest: Transform3D = body_skel.get_bone_global_rest(hand_idx)
+	var brot := Basis(rest.basis.get_rotation_quaternion())
+	var inv := brot.inverse()
+	var fwd_b: Vector3 = inv * Vector3(0, 1, 0)
+	var up_b: Vector3 = inv * Vector3(0, 0, 1)
+	var right_b := up_b.cross(fwd_b).normalized()
+	up_b = fwd_b.cross(right_b).normalized()
+	fwd_b = fwd_b.normalized()
+	body_gun.transform = Transform3D(Basis(right_b, up_b, fwd_b), Vector3.ZERO)
+	var chain_scale := 1.0
+	var n: Node = body_skel
+	while n != null and n != self:
+		if n is Node3D:
+			chain_scale *= (n as Node3D).transform.basis.get_scale().x
+		n = n.get_parent()
+	if chain_scale <= 0.0001:
+		chain_scale = 0.01
 	var ps: PackedScene = load("res://models/weapons/%s.glb" % w["model"])
-	var holder := Node3D.new()
-	gun_model = holder
-	rig.add_child(holder)
 	var gm: Node3D = ps.instantiate()
-	gm.scale = Vector3.ONE * w["scale"]
-	gm.rotation_degrees = Vector3(-90, 0, 0)
-	holder.add_child(gm)
+	gm.scale = Vector3.ONE * (w["scale"] / chain_scale)
+	gm.position = Vector3(0, 0, 12.0)
+	body_gun.add_child(gm)
 	muzzle = Node3D.new()
-	holder.add_child(muzzle)
-	muzzle.position = Vector3(0, 0.1, -0.75)
+	body_gun.add_child(muzzle)
+	muzzle.position = Vector3(0, 0, 30.0)
 	reload_t = 0.0
 	if main.hud != null:
 		main.hud.update_ammo(ammo, reserve)
@@ -171,7 +278,7 @@ func _physics_process(delta: float) -> void:
 				main.hud.update_ammo(ammo, reserve)
 	_look(delta)
 	_move(delta)
-	_weapon_rig(delta)
+	_animate_body(delta)
 	if firing:
 		_try_fire()
 	_update_lens()
@@ -217,22 +324,23 @@ func _move(delta: float) -> void:
 		if footstep_t <= 0.0:
 			footstep_t = 2.6
 			Sfx.play("footstep", -16.0, randf_range(0.9, 1.1))
-	cam.position.y = lerp(cam.position.y, 1.05 if crouching else 1.62, minf(1.0, 10.0 * delta))
+	cam.position.y = lerp(cam.position.y, 1.05 if crouching else 1.6, minf(1.0, 10.0 * delta))
 
-func _weapon_rig(delta: float) -> void:
-	sway = sway.lerp(-look_delta * 40.0, minf(1.0, 8.0 * delta))
-	sway = sway.lerp(Vector2.ZERO, minf(1.0, 5.0 * delta))
+func _animate_body(delta: float) -> void:
 	var hv := Vector2(velocity.x, velocity.z).length()
-	bob_t += delta * (2.0 + hv * 1.4)
-	var bob := Vector3(sin(bob_t * 2.0) * 0.006 * minf(hv, 6.0), absf(sin(bob_t * 4.0)) * 0.005 * minf(hv, 6.0), 0)
-	recoil = recoil.lerp(Vector3.ZERO, minf(1.0, 10.0 * delta))
+	var next := "Idle"
+	if hv > 4.4:
+		next = "Run"
+	elif hv > 0.6:
+		next = "Walk"
+	if body_anim != null:
+		if body_anim.current_animation != next and body_anim.has_animation(next):
+			body_anim.play(next, 0.22)
+		body_anim.speed_scale = clampf(hv / 4.2, 0.75, 1.5) if next != "Idle" else 1.0
+	if body_model != null:
+		var sy := 0.62 if crouching else 1.0
+		body_model.scale.y = lerpf(body_model.scale.y, sy, minf(1.0, 10.0 * delta))
 	var w: Dictionary = WEAPONS[weapon_idx]
-	var base_pos := Vector3(0.26, -0.25, -0.52)
-	var ads_pos := Vector3(0.0, -0.185, -0.38)
-	var target_pos := (ads_pos if ads else base_pos) + Vector3(sway.x * 0.002, sway.y * 0.002, 0) + bob - Vector3(0, 0, recoil.z * 0.35)
-	rig.position = rig.position.lerp(target_pos, minf(1.0, 12.0 * delta))
-	var target_rot := Vector3(recoil.x, sway.x * 0.0004, sway.y * 0.0004)
-	rig.rotation = rig.rotation.lerp(target_rot, minf(1.0, 10.0 * delta))
 	var target_fov: float = w["ads_fov"] if ads else 95.0
 	cam.fov = lerp(cam.fov, target_fov, minf(1.0, 9.0 * delta))
 
@@ -256,7 +364,6 @@ func _try_fire() -> void:
 	if main.hud != null:
 		main.hud.update_ammo(ammo, reserve)
 	Sfx.play(w["sound"], -3.0, randf_range(0.92, 1.08))
-	recoil += Vector3(w["kick"], 0, w["kick"] * 2.0)
 	look_pitch += w["kick"] * 0.55
 	cam_shake = maxf(cam_shake, w["kick"] * 6.0)
 	var from := cam.global_position
@@ -329,6 +436,8 @@ func take_damage(dmg: float, from_dir: Vector3, from_pos: Vector3) -> void:
 		alive = false
 		death_timer = 3.5
 		firing = false
+		if body_model != null:
+			body_model.visible = false
 		Sfx.play("death", -2.0)
 		if main.hud != null:
 			main.hud.show_death()
@@ -336,6 +445,9 @@ func take_damage(dmg: float, from_dir: Vector3, from_pos: Vector3) -> void:
 func revive_visual() -> void:
 	alive = true
 	look_pitch = 0.0
+	if body_model != null:
+		body_model.visible = true
+		body_model.scale = Vector3.ONE
 	ammo = WEAPONS[weapon_idx]["mag"]
 	reserve = WEAPONS[weapon_idx]["reserve_max"]
 	if main.hud != null:
