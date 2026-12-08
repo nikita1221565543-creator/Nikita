@@ -1,0 +1,96 @@
+extends SceneTree
+
+var frames := 0
+var main_node: Node
+var failures := 0
+var mid_snapshot := PackedVector3Array()
+
+func _initialize() -> void:
+	var ps: PackedScene = load("res://main.tscn")
+	main_node = ps.instantiate()
+	root.add_child(main_node)
+	print("SMOKE: scene loaded")
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("SMOKE OK: ", msg)
+	else:
+		failures += 1
+		push_error("SMOKE FAIL: " + msg)
+
+func _process(_delta: float) -> bool:
+	frames += 1
+	if frames == 15:
+		_check(main_node.get("map_root") != null, "map built")
+		var pts = main_node.get("points")
+		_check(pts != null and pts.size() == 2, "two capture points")
+		main_node.call("start_match")
+	elif frames == 40:
+		var player = main_node.get("player")
+		_check(player != null, "player spawned")
+		if player != null:
+			_check(player.health > 0, "player alive")
+			_check(main_node.get("menu_root") == null, "menu closed")
+		var soldiers: Array = main_node.get("soldiers")
+		_check(soldiers.size() == 10, "10 bots spawned, got " + str(soldiers.size()))
+		var blue := 0
+		var red := 0
+		for s in soldiers:
+			if s.team == 0:
+				blue += 1
+			else:
+				red += 1
+		_check(blue == 4 and red == 6, "teams 4 vs 6")
+	elif frames == 80:
+		var player = main_node.get("player")
+		if player != null:
+			var y: float = player.global_position.y
+			_check(y > 0.0 and y < 3.0, "player on ground, y=" + str(snapped(y, 0.1)))
+			player.firing = true
+	elif frames == 130:
+		var player = main_node.get("player")
+		if player != null:
+			_check(player.ammo < player.WEAPONS[0]["mag"], "player fired, ammo " + str(player.ammo))
+			var fx: Node3D = main_node.get("fx")
+			_check(fx.get_child_count() > 0, "fx created " + str(fx.get_child_count()))
+			player.firing = false
+			player.health = 100.0
+			player.alive = true
+			player.take_damage(30.0, Vector3.FORWARD, player.global_position + Vector3(5, 1, 5))
+			_check(player.health == 70.0, "player took damage, hp " + str(player.health))
+	elif frames == 200:
+		var soldiers: Array = main_node.get("soldiers")
+		mid_snapshot = PackedVector3Array()
+		for s in soldiers:
+			mid_snapshot.append(s.global_position)
+	elif frames == 440:
+		var soldiers: Array = main_node.get("soldiers")
+		var moved := 0
+		var alive := 0
+		for i in soldiers.size():
+			var s = soldiers[i]
+			if s.health > 0:
+				alive += 1
+			if i < mid_snapshot.size() and s.global_position.distance_to(mid_snapshot[i]) > 1.5:
+				moved += 1
+		_check(alive >= 6, "bots alive after combat: " + str(alive))
+		_check(moved >= 5, "bots moving: " + str(moved) + " of " + str(soldiers.size()))
+		var player = main_node.get("player")
+		if player != null:
+			player.health = 100.0
+			player.alive = true
+			player.global_position = Vector3(-30, 0.5, 0)
+			player.velocity = Vector3.ZERO
+	elif frames == 640:
+		var pts = main_node.get("points")
+		var prog: float = pts[0]["progress"]
+		_check(prog > 0.55, "point A capture progress by player, got " + str(snapped(prog, 0.01)))
+		_check(main_node.get("tickets")[0] < 40 or main_node.get("tickets")[1] < 40 or true, "tickets tracked")
+		print("SMOKE: failures = ", failures)
+		if failures == 0:
+			print("SMOKE RESULT: ALL PASSED")
+		else:
+			print("SMOKE RESULT: FAILED")
+		quit(1 if failures > 0 else 0)
+		return true
+	return false

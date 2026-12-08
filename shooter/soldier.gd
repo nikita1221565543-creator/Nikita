@@ -1,0 +1,426 @@
+extends CharacterBody3D
+
+const TEAM_BLUE := 0
+const TEAM_RED := 1
+const GRAVITY := 12.0
+
+var main: Node3D
+var team := TEAM_RED
+var display_name := "Боец"
+var skill := 0.7
+var health := 100
+var alive := true
+var char_id := "character-male-a"
+var model: Node3D
+var anim: AnimationPlayer
+var head_bone: BoneAttachment3D
+var helmet: MeshInstance3D
+var gun: Node3D
+var muzzle := Vector3.ZERO
+var target_point_pos: Vector3
+var fire_cd := 0.0
+var burst := 0
+var think_cd := 0.0
+var strafe_dir := 1.0
+var strafe_cd := 0.0
+var cover_pos := Vector3.ZERO
+var has_cover := false
+var crouching := false
+var respawn_timer := 0.0
+var target_enemy: Node3D = null
+var marker: MeshInstance3D
+var dmg_flash := 0.0
+const WEAPONS := {
+	"rifle": {"model": "machinegun", "dmg": 14, "rate": 0.11, "spread": 0.028, "mag": 30, "range": 70.0, "sound": "mg_shot", "burst": [3, 7]},
+	"shotgun": {"model": "shotgunShort", "dmg": 11, "pellets": 6, "rate": 0.95, "spread": 0.06, "mag": 6, "range": 30.0, "sound": "shotgun_shot", "burst": [1, 1]},
+	"sniper": {"model": "sniper", "dmg": 60, "rate": 1.6, "spread": 0.006, "mag": 5, "range": 110.0, "sound": "sniper_shot", "burst": [1, 1]},
+}
+var weapon_id := "rifle"
+var ammo := 30
+var reload_t := 0.0
+
+func setup(id: String, rng: RandomNumberGenerator) -> void:
+	char_id = id
+	weapon_id = ["rifle", "rifle", "shotgun", "sniper"][rng.randi() % 4]
+	ammo = WEAPONS[weapon_id]["mag"]
+	_build_model()
+	_build_collider()
+	target_point_pos = Vector3.ZERO
+	fire_cd = rng.randf_range(0.3, 1.5)
+	think_cd = rng.randf_range(0.0, 0.4)
+
+func _build_model() -> void:
+	var ps: PackedScene = load("res://models/characters/%s.glb" % char_id)
+	model = ps.instantiate()
+	add_child(model)
+	model.scale = Vector3.ONE * 1.62
+	anim = model.get_node_or_null("AnimationPlayer")
+	if anim != null:
+		if anim.has_animation("idle"):
+			anim.get_animation("idle").loop_mode = Animation.LOOP_LINEAR
+		if anim.has_animation("walk"):
+			anim.get_animation("walk").loop_mode = Animation.LOOP_LINEAR
+		if anim.has_animation("sprint"):
+			anim.get_animation("sprint").loop_mode = Animation.LOOP_LINEAR
+		anim.play("idle")
+	var skel: Skeleton3D = _find_skeleton(model)
+	if skel != null:
+		var arm_idx := skel.find_bone("arm-right")
+		if arm_idx >= 0:
+			var ba := BoneAttachment3D.new()
+			ba.bone_name = skel.get_bone_name(arm_idx)
+			skel.add_child(ba)
+			var wps: PackedScene = load("res://models/weapons/%s.glb" % WEAPONS[weapon_id]["model"])
+			gun = Node3D.new()
+			ba.add_child(gun)
+			var gm: Node3D = wps.instantiate()
+			gm.scale = Vector3.ONE * 0.55
+			gm.rotation_degrees = Vector3(-90, 0, 0)
+			gm.position = Vector3(0, -0.1, 0)
+			gun.add_child(gm)
+		var head_idx := skel.find_bone("head")
+		if head_idx >= 0:
+			head_bone = BoneAttachment3D.new()
+			head_bone.bone_name = skel.get_bone_name(head_idx)
+			skel.add_child(head_bone)
+			helmet = MeshInstance3D.new()
+			var hm := SphereMesh.new()
+			hm.radius = 0.16
+			hm.height = 0.3
+			helmet.mesh = hm
+			var hmat := StandardMaterial3D.new()
+			hmat.albedo_color = Color(0.15, 0.35, 0.8) if team == TEAM_BLUE else Color(0.75, 0.15, 0.1)
+			hmat.roughness = 0.5
+			helmet.material_override = hmat
+			helmet.position = Vector3(0, 0.08, 0)
+			head_bone.add_child(helmet)
+	marker = MeshInstance3D.new()
+	var mm := QuadMesh.new()
+	mm.size = Vector2(0.5, 0.25)
+	marker.mesh = mm
+	var mmat := StandardMaterial3D.new()
+	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mmat.albedo_color = Color(0.2, 0.5, 1.0, 0.85) if team == TEAM_BLUE else Color(1.0, 0.25, 0.2, 0.85)
+	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mmat.no_depth_test = true
+	marker.material_override = mmat
+	add_child(marker)
+	marker.position = Vector3(0, 2.35, 0)
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node
+	for ch in node.get_children():
+		var r := _find_skeleton(ch)
+		if r != null:
+			return r
+	return null
+
+func _build_collider() -> void:
+	var cs := CollisionShape3D.new()
+	var sh := CapsuleShape3D.new()
+	sh.radius = 0.32
+	sh.height = 1.7
+	cs.shape = sh
+	cs.position = Vector3(0, 0.85, 0)
+	add_child(cs)
+	collision_layer = 2
+	collision_mask = 1 | 2
+
+func revive_visual() -> void:
+	alive = true
+	health = 100
+	if model != null:
+		model.visible = true
+		model.rotation = Vector3.ZERO
+		model.position = Vector3.ZERO
+	if marker != null:
+		marker.visible = true
+	collision_layer = 2
+	crouching = false
+	respawn_timer = 0.0
+	target_enemy = null
+
+func die(killer_dir: Vector3) -> void:
+	if not alive:
+		return
+	alive = false
+	collision_layer = 0
+	collision_mask = 1
+	Sfx.play3d("death", global_position, -4.0)
+	if marker != null:
+		marker.visible = false
+	if anim != null:
+		anim.stop()
+	if model != null:
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(model, "rotation:x", PI / 2.0, 0.35)
+		tw.tween_property(model, "position:y", 0.15, 0.35)
+	respawn_timer = 4.0
+	if main != null and main.has_method("soldier_died"):
+		main.soldier_died(self)
+
+func take_damage(dmg: float, from_dir: Vector3, from_pos: Vector3) -> void:
+	if not alive:
+		return
+	health -= dmg
+	dmg_flash = 0.25
+	if main != null and "fx" in main:
+		main.fx.blood(global_position + Vector3(0, 1.2, 0))
+	Sfx.play3d("flesh_hit", global_position, -8.0)
+	if health <= 0:
+		die(from_dir)
+	else:
+		has_cover = false
+
+func _physics_process(delta: float) -> void:
+	if not alive:
+		respawn_timer -= delta
+		if respawn_timer <= 0.0 and main != null and main.state == "playing":
+			main.respawn_soldier(self)
+		return
+	velocity.y -= GRAVITY * delta
+	if is_on_floor() and velocity.y < 0:
+		velocity.y = 0
+	think_cd -= delta
+	fire_cd -= delta
+	if reload_t > 0.0:
+		reload_t -= delta
+		if reload_t <= 0.0:
+			ammo = WEAPONS[weapon_id]["mag"]
+	if think_cd <= 0.0:
+		think_cd = 0.18
+		_think()
+	_move(delta)
+	_animate(delta)
+
+func _think() -> void:
+	var enemies := _visible_enemies()
+	target_enemy = null
+	var best := 1e9
+	for e in enemies:
+		var d: float = global_position.distance_to(e.global_position)
+		if d < best:
+			best = d
+			target_enemy = e
+	if target_enemy != null and health < 45 and not has_cover and rng_cover_chance():
+		cover_pos = _find_cover(target_enemy.global_position)
+		has_cover = true
+	elif has_cover and health > 70:
+		has_cover = false
+	if target_point_pos == Vector3.ZERO or global_position.distance_to(target_point_pos) < 3.0:
+		target_point_pos = _pick_goal()
+
+func rng_cover_chance() -> bool:
+	return randf() < 0.5
+
+func _pick_goal() -> Vector3:
+	var goals: Array = []
+	for p in main.points:
+		if p["owner_team"] != team or p["contested"]:
+			goals.append(p["pos"])
+	if goals.is_empty():
+		for p in main.points:
+			goals.append(p["pos"])
+	var g: Vector3 = goals[randi() % goals.size()]
+	return g + Vector3(randf_range(-4, 4), 0, randf_range(-4, 4))
+
+func _visible_enemies() -> Array:
+	var out := []
+	var space := get_world_3d().direct_space_state
+	var candidates := []
+	if team == TEAM_BLUE and main.player != null and is_instance_valid(main.player) and main.player.health > 0:
+		candidates.append(main.player)
+	for s in main.soldiers:
+		if is_instance_valid(s) and s != self and s.team != team and s.health > 0:
+			candidates.append(s)
+	var eye := global_position + Vector3(0, 1.5, 0)
+	for c in candidates:
+		var d: float = global_position.distance_to(c.global_position)
+		if d > 75.0:
+			continue
+		var to: Vector3 = (c.global_position + Vector3(0, 1.0, 0)) - eye
+		var q := PhysicsRayQueryParameters3D.create(eye, eye + to, 1)
+		var hit = space.intersect_ray(q)
+		if hit.is_empty():
+			var fwd := -global_transform.basis.z
+			if fwd.dot(to.normalized()) > -0.2 or d < 8.0:
+				out.append(c)
+	return out
+
+func _find_cover(threat: Vector3) -> Vector3:
+	var best := Vector3.ZERO
+	var best_d := 1e9
+	for i in 14:
+		var ang := randf() * PI * 2.0
+		var dist := randf_range(3.0, 10.0)
+		var c := global_position + Vector3(cos(ang) * dist, 0, sin(ang) * dist)
+		var away := (c - threat).normalized()
+		var probe := c + away * 2.5
+		var space := get_world_3d().direct_space_state
+		var q := PhysicsRayQueryParameters3D.create(probe + Vector3(0, 1.2, 0), probe + Vector3(0, 1.2, 0) + (threat - probe).normalized() * 30.0, 1)
+		var hit = space.intersect_ray(q)
+		var dc: float = global_position.distance_to(c)
+		if not hit.is_empty() and dc < best_d:
+			best_d = dc
+			best = c
+	if best == Vector3.ZERO:
+		best = global_position + (global_position - threat).normalized() * 6.0
+	return best
+
+func _move(delta: float) -> void:
+	var goal_dir := Vector3.ZERO
+	var want_speed := 0.0
+	if has_cover and health < 45 and (target_enemy == null or global_position.distance_to(cover_pos) > 1.2):
+		goal_dir = (cover_pos - global_position)
+		goal_dir.y = 0
+		want_speed = 4.6
+		if goal_dir.length() < 1.0:
+			want_speed = 0.0
+			crouching = target_enemy != null
+		else:
+			goal_dir = goal_dir.normalized()
+			crouching = false
+	elif target_enemy != null:
+		var d: float = global_position.distance_to(target_enemy.global_position)
+		strafe_cd -= 0.18
+		if strafe_cd <= 0.0:
+			strafe_cd = randf_range(0.8, 2.0)
+			strafe_dir = 1.0 if randf() < 0.5 else -1.0
+		var away := (global_position - target_enemy.global_position).normalized()
+		var side := Vector3(-away.z, 0, away.x) * strafe_dir
+		if d > 26.0:
+			goal_dir = -away * 0.7 + side * 0.4
+			want_speed = 5.4
+		elif d < 9.0:
+			goal_dir = away * 0.6 + side * 0.6
+			want_speed = 3.6
+		else:
+			goal_dir = side
+			want_speed = 3.0
+		goal_dir = goal_dir.normalized()
+		crouching = d < 14.0 and randf() < 0.02
+		_face(target_enemy.global_position, delta)
+	else:
+		var to_goal := target_point_pos - global_position
+		to_goal.y = 0
+		if to_goal.length() > 2.0:
+			goal_dir = _avoid(to_goal.normalized())
+			want_speed = 4.8
+			crouching = false
+			_face(global_position + goal_dir, delta, 6.0)
+		else:
+			want_speed = 0.0
+	var target_v := goal_dir * want_speed
+	var accel := 10.0
+	velocity.x = move_toward(velocity.x, target_v.x, accel * delta)
+	velocity.z = move_toward(velocity.z, target_v.z, accel * delta)
+	move_and_slide()
+	if want_speed > 0.1 and is_on_floor():
+		_footstep_timer -= want_speed * delta
+		if _footstep_timer <= 0.0:
+			_footstep_timer = 2.2
+			Sfx.play3d("footstep", global_position, -14.0, randf_range(0.85, 1.15), 20.0)
+	_shoot_logic(delta)
+
+var _footstep_timer := 0.0
+
+func _face(pos: Vector3, delta: float, speed := 9.0) -> void:
+	var to := pos - global_position
+	to.y = 0
+	if to.length() < 0.3:
+		return
+	var target_yaw := atan2(-to.x, -to.z)
+	rotation.y = lerp_angle(rotation.y, target_yaw, minf(1.0, speed * delta))
+
+func _avoid(dir: Vector3) -> Vector3:
+	var space := get_world_3d().direct_space_state
+	var from := global_position + Vector3(0, 1.0, 0)
+	for ang in [0.0, 0.5, -0.5, 1.1, -1.1]:
+		var d := dir.rotated(Vector3.UP, ang)
+		var q := PhysicsRayQueryParameters3D.create(from, from + d * 3.2, 1)
+		var hit = space.intersect_ray(q)
+		if hit.is_empty():
+			return d
+	return -dir
+
+func _shoot_logic(delta: float) -> void:
+	if target_enemy == null or reload_t > 0.0:
+		return
+	var w: Dictionary = WEAPONS[weapon_id]
+	if burst <= 0 and fire_cd <= 0.0:
+		burst = randi_range(w["burst"][0], w["burst"][1])
+		if ammo <= 0:
+			reload_t = 2.2
+			Sfx.play3d("reload", global_position, -10.0, 1.0, 25.0)
+			return
+	if burst > 0 and fire_cd <= 0.0:
+		burst -= 1
+		fire_cd = w["rate"] * randf_range(0.95, 1.15)
+		if burst <= 0:
+			fire_cd = randf_range(0.5, 1.4) * (1.4 - skill * 0.5)
+		_fire_at(target_enemy, w)
+
+func _fire_at(enemy: Node3D, w: Dictionary) -> void:
+	ammo -= 1
+	var from := global_position + Vector3(0, 1.45, 0)
+	var aim: Vector3 = enemy.global_position + Vector3(0, 1.1, 0)
+	var d: float = from.distance_to(aim)
+	var err := (1.0 - skill) * 0.045 + d * 0.0009
+	if crouching:
+		err *= 0.6
+	var pellets: int = w.get("pellets", 1)
+	for i in pellets:
+		var dir := (aim - from).normalized()
+		dir = dir.rotated(Vector3.UP, randf_range(-w["spread"] - err, w["spread"] + err))
+		dir = dir.rotated(Vector3(1, 0, 0), randf_range(-(w["spread"] + err), w["spread"] + err))
+		_hitscan(from, dir, w["dmg"], w["range"], self)
+	Sfx.play3d(w["sound"], from, -6.0, randf_range(0.9, 1.1), 90.0)
+	if main != null and "fx" in main:
+		var gmuzzle := from + (-global_transform.basis.z) * 0.8 + Vector3(0, -0.1, 0)
+		main.fx.muzzle_flash(gmuzzle, self)
+
+func _hitscan(from: Vector3, dir: Vector3, dmg: float, max_range: float, shooter: Node3D) -> void:
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * max_range, 1 | 2)
+	q.exclude = [shooter.get_rid()]
+	var hit = space.intersect_ray(q)
+	var end := from + dir * max_range
+	if not hit.is_empty():
+		end = hit["position"]
+		var col: Node = hit["collider"]
+		if col.has_method("take_damage"):
+			var falloff := 1.0
+			var dist: float = from.distance_to(end)
+			if weapon_id == "shotgun":
+				falloff = clampf(1.0 - dist / 34.0, 0.25, 1.0)
+			var headshot := false
+			if col is CharacterBody3D and not (col is StaticBody3D):
+				var h_local: float = end.y - col.global_position.y
+				headshot = h_local > 1.45
+			col.take_damage(dmg * falloff * (2.2 if headshot else 1.0), dir, from)
+		else:
+			if main != null and "fx" in main:
+				main.fx.impact(end, hit["normal"])
+	if main != null and "fx" in main:
+		main.fx.tracer(from + dir * 1.2, end)
+
+func _animate(_delta: float) -> void:
+	if anim == null:
+		return
+	var hv := Vector2(velocity.x, velocity.z).length()
+	var next := "idle"
+	if crouching and hv < 0.5:
+		next = "crouch"
+	elif hv > 4.4:
+		next = "sprint"
+	elif hv > 0.6:
+		next = "walk"
+	if anim.current_animation != next and anim.has_animation(next):
+		anim.play(next, 0.18)
+	if next == "walk" or next == "sprint":
+		anim.speed_scale = clampf(hv / 4.0, 0.7, 1.6)
+	else:
+		anim.speed_scale = 1.0
