@@ -25,13 +25,15 @@ const CARS := {
 		"cabin_h": 0.56,
 		"wheel_r": 0.34,
 		"wheel_w": 0.24,
-		"stiffness": 42.0,
-		"travel": 0.22,
-		"rest": 0.28,
+		"stiffness": 34.0,
+		"travel": 0.26,
+		"rest": 0.3,
 		"node_y": 0.0,
 		"max_susp": 15000.0,
-		"damping_c": 0.7,
-		"damping_r": 1.1,
+		"damping_c": 1.0,
+		"damping_r": 1.6,
+		"grip": 2.3,
+		"roll": 0.012,
 		"shape_pow": 2.8,
 		"sections": 24,
 		"ring": 16,
@@ -63,13 +65,15 @@ const CARS := {
 		"cabin_h": 1.7,
 		"wheel_r": 0.52,
 		"wheel_w": 0.36,
-		"stiffness": 58.0,
-		"travel": 0.3,
-		"rest": 0.35,
+		"stiffness": 46.0,
+		"travel": 0.34,
+		"rest": 0.37,
 		"node_y": 0.06,
 		"max_susp": 25000.0,
-		"damping_c": 0.9,
-		"damping_r": 1.3,
+		"damping_c": 1.2,
+		"damping_r": 1.8,
+		"grip": 2.6,
+		"roll": 0.008,
 		"shape_pow": 4.2,
 		"sections": 26,
 		"ring": 16,
@@ -101,6 +105,13 @@ var _glass_clear_mat: StandardMaterial3D
 var _glass_crack_mat: StandardMaterial3D
 var _glass_stage := 0
 var _tail_mat: StandardMaterial3D
+var _body_mat: StandardMaterial3D
+var _hood_pivot: Node3D
+var _hood_open := false
+var _hood_gone := false
+var _engine_group: Node3D
+var _steer_spin: Node3D
+var _wind_player: AudioStreamPlayer
 var _smoke: CPUParticles3D
 var _shards: CPUParticles3D
 var _wheels: Array = []
@@ -131,6 +142,7 @@ func _ready() -> void:
 	_build_body()
 	_build_wheels()
 	_build_details()
+	_build_interior()
 	_build_glass()
 	_build_particles()
 	_build_audio()
@@ -160,8 +172,10 @@ func _physics_process(dt: float) -> void:
 			engine_force = power * 0.5
 		else:
 			brake = spec["brake_force"]
-	var steer_target: float = spec["max_steer"] * ((1.0 if controls["left"] else 0.0) - (1.0 if controls["right"] else 0.0))
-	steering = lerpf(steering, steer_target, 1.0 - exp(-9.0 * dt))
+	var steer_input: float = ((1.0 if controls["left"] else 0.0) - (1.0 if controls["right"] else 0.0))
+	var steer_limit: float = spec["max_steer"] / (1.0 + absf(f_speed) * 0.075)
+	var steer_target: float = steer_input * steer_limit
+	steering = lerpf(steering, steer_target, 1.0 - exp(-6.5 * dt))
 	_tail_mat.emission_energy_multiplier = 4.0 if brake else 1.1
 	_update_audio(dt, gas, abs(f_speed), abs(linear_velocity.dot(global_transform.basis.x)))
 	_update_wheels_visual(dt)
@@ -174,6 +188,9 @@ func _update_audio(dt: float, gas: bool, f_speed: float, slip: float) -> void:
 	_pitch = lerpf(_pitch, target, 1.0 - exp(-4.0 * dt))
 	_engine_player.pitch_scale = clampf(_pitch, 0.4, 2.2)
 	_engine_player.volume_db = -16.0 + 9.0 * clampf(_pitch - 0.55, 0.0, 1.5)
+	var wind := clampf(linear_velocity.length() / 42.0, 0.0, 1.0)
+	_wind_player.volume_db = lerpf(-60.0, -16.0, wind * wind)
+	_wind_player.pitch_scale = 0.85 + wind * 0.5
 	if slip > 4.0 and f_speed > 4.0 and damage < 1.0:
 		if not _skid_player.playing:
 			_skid_player.play()
@@ -188,6 +205,10 @@ func _update_wheels_visual(dt: float) -> void:
 		vis.rotate_object_local(Vector3(-1, 0, 0), wheel.get_rpm() / 60.0 * TAU * dt)
 		var spring: Node3D = w["spring"]
 		spring.scale.y = clampf(spec["node_y"] + 0.02 - wheel.transform.origin.y, 0.1, spec["rest"] + spec["travel"] + 0.16)
+	if _steer_spin != null:
+		_steer_spin.rotation.y = steering * -7.0
+	if _hood_open and not _hood_gone and _hood_pivot != null:
+		_hood_pivot.rotation.x = lerpf(_hood_pivot.rotation.x, -1.15, 1.0 - exp(-6.0 * dt))
 
 var _grace := 0.0
 
@@ -213,6 +234,12 @@ func _on_impact(world_pos: Vector3, strength: float) -> void:
 	if strength > 13.0:
 		if local_pos.z < -spec["length"] * 0.3:
 			_detach_bumper("front", strength)
+			if car_id == "sedan" and not _hood_gone:
+				if strength > 26.0:
+					_detach_hood(strength)
+				else:
+					_hood_open = true
+					_engine_group.visible = true
 		elif local_pos.z > spec["length"] * 0.3:
 			_detach_bumper("rear", strength)
 	damage = clampf(damage + strength * 0.013, 0.0, 1.0)
@@ -252,6 +279,32 @@ func _detach_bumper(key: String, strength: float) -> void:
 		push = Vector3(0, 0.3, 1)
 	debris.linear_velocity = linear_velocity * 0.5 + push * (2.0 + strength * 0.12) + Vector3(0, 2.5, 0)
 	debris.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-6, 6), randf_range(-6, 6))
+	get_tree().create_timer(9.0).timeout.connect(debris.queue_free)
+
+func _detach_hood(strength: float) -> void:
+	if _hood_gone or _hood_pivot == null:
+		return
+	_hood_gone = true
+	_hood_open = false
+	_engine_group.visible = true
+	var hood := _hood_pivot.get_child(0) as MeshInstance3D
+	_hood_pivot.remove_child(hood)
+	var debris := RigidBody3D.new()
+	var dm := MeshInstance3D.new()
+	dm.mesh = hood.mesh
+	dm.material_override = _body_mat
+	debris.add_child(dm)
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = (hood.mesh as BoxMesh).size
+	cs.shape = shape
+	debris.add_child(cs)
+	debris.mass = 14.0
+	var parent := get_parent() if get_parent() != null else self
+	parent.add_child(debris)
+	debris.global_transform = hood.global_transform
+	debris.linear_velocity = linear_velocity * 0.6 + Vector3(0, 5.0, 3.0) + Vector3(randf_range(-1, 1), 0, 0)
+	debris.angular_velocity = Vector3(randf_range(-8, 8), randf_range(-8, 8), randf_range(-8, 8))
 	get_tree().create_timer(9.0).timeout.connect(debris.queue_free)
 
 func deform_at(local_pos: Vector3, strength: float) -> void:
@@ -363,6 +416,11 @@ func indices_around(section_base: int, r: int, center: int, front: bool) -> void
 		_indices.append_array([b2, a, center])
 
 func _rebuild_mesh() -> void:
+	if _body_mat == null:
+		_body_mat = StandardMaterial3D.new()
+		_body_mat.albedo_color = spec["body_color"]
+		_body_mat.metallic = 0.4
+		_body_mat.roughness = 0.34
 	var verts := PackedVector3Array()
 	verts.resize(_base_verts.size())
 	for i in _base_verts.size():
@@ -391,11 +449,7 @@ func _rebuild_mesh() -> void:
 		st.set_normal(normals[vi])
 		st.add_vertex(verts[vi])
 	var mesh := st.commit()
-	var body_mat := StandardMaterial3D.new()
-	body_mat.albedo_color = spec["body_color"]
-	body_mat.metallic = 0.4
-	body_mat.roughness = 0.34
-	mesh.surface_set_material(0, body_mat)
+	mesh.surface_set_material(0, _body_mat)
 	_hull_mesh_instance.mesh = mesh
 
 func _build_body() -> void:
@@ -440,11 +494,11 @@ func _build_wheels() -> void:
 			w.wheel_rest_length = spec["rest"]
 			w.suspension_travel = spec["travel"]
 			w.suspension_stiffness = spec["stiffness"]
-			w.wheel_friction_slip = 3.2
+			w.wheel_friction_slip = spec["grip"]
 			w.suspension_max_force = spec["max_susp"]
 			w.damping_compression = spec["damping_c"]
 			w.damping_relaxation = spec["damping_r"]
-			w.wheel_roll_influence = 0.06 if car_id == "sedan" else 0.02
+			w.wheel_roll_influence = spec["roll"]
 			w.use_as_steering = axle["steer"]
 			w.use_as_traction = axle["traction"]
 			w.position = Vector3(side * half_track, spec["node_y"], axle["z"])
@@ -504,6 +558,25 @@ func _build_wheels() -> void:
 			rim.material_override = rim_mat
 			rim.rotation.z = PI / 2.0
 			vis.add_child(rim)
+			var hub := MeshInstance3D.new()
+			var hub_mesh := CylinderMesh.new()
+			hub_mesh.top_radius = 0.07
+			hub_mesh.bottom_radius = 0.07
+			hub_mesh.height = ww + 0.04
+			hub.mesh = hub_mesh
+			hub.material_override = _mat(Color(0.3, 0.31, 0.33), 0.4, 0.9)
+			hub.rotation.z = PI / 2.0
+			vis.add_child(hub)
+			for sp in 5:
+				var spoke := MeshInstance3D.new()
+				var spoke_mesh := BoxMesh.new()
+				spoke_mesh.size = Vector3(0.04, r * 0.82, 0.05)
+				spoke.mesh = spoke_mesh
+				spoke.material_override = rim_mat
+				var ang := TAU * float(sp) / 5.0
+				spoke.position = Vector3(0, cos(ang) * r * 0.42, sin(ang) * r * 0.42)
+				spoke.rotation.x = -ang
+				vis.add_child(spoke)
 			w.add_child(vis)
 			add_child(w)
 			_wheels.append({"node": w, "vis": vis, "spring": spring})
@@ -540,6 +613,11 @@ func _build_details() -> void:
 	var l: float = spec["length"]
 	var head := _light_mat(Color(1.0, 0.98, 0.9), 3.0)
 	_tail_mat = _light_mat(Color(0.9, 0.05, 0.02), 1.1)
+	var mirror_mat := _mat(spec["body_color"].darkened(0.15), 0.4, 0.5)
+	var glass_mat := _mat(Color(0.75, 0.82, 0.88), 0.15, 0.8)
+	for side in [-1.0, 1.0]:
+		_detail_box(Vector3(0.16, 0.03, 0.08), Vector3(side * (w / 2.0 - 0.05), spec["body_top"] + spec["cabin_h"] * 0.28, -(l * 0.5 - spec["length"] * 0.36)), dark)
+		_detail_box(Vector3(0.06, 0.09, 0.2), Vector3(side * (w / 2.0 + 0.05), spec["body_top"] + spec["cabin_h"] * 0.34, -(l * 0.5 - spec["length"] * 0.36)), mirror_mat)
 	if car_id == "sedan":
 		_bumpers["front"] = _detail_box(Vector3(w * 0.92, 0.16, 0.22), Vector3(0, 0.42, -l / 2.0 + 0.02), dark)
 		_bumpers["rear"] = _detail_box(Vector3(w * 0.92, 0.16, 0.22), Vector3(0, 0.46, l / 2.0 - 0.02), dark)
@@ -550,6 +628,80 @@ func _build_details() -> void:
 		_detail_box(Vector3(0.4, 0.12, 0.06), Vector3(0.55, 0.68, l / 2.0 - 0.045), _tail_mat)
 		_detail_box(Vector3(0.05, 0.1, l * 0.46), Vector3(-w / 2.0 + 0.03, 0.32, 0), dark)
 		_detail_box(Vector3(0.05, 0.1, l * 0.46), Vector3(w / 2.0 - 0.03, 0.32, 0), dark)
+		_detail_box(Vector3(0.44, 0.13, 0.03), Vector3(0, 0.5, -l / 2.0 + 0.05), _mat(Color(0.85, 0.85, 0.82), 0.5))
+		_detail_box(Vector3(0.44, 0.13, 0.03), Vector3(0, 0.52, l / 2.0 - 0.05), _mat(Color(0.85, 0.85, 0.82), 0.5))
+		for side2 in [-1.0, 1.0]:
+			_detail_box(Vector3(0.015, 0.02, l * 0.34), Vector3(side2 * (_half_w(0.62) + 0.005), 0.5, -l * 0.09), dark)
+			_detail_box(Vector3(0.015, 0.02, l * 0.2), Vector3(side2 * (_half_w(0.24) + 0.005), 0.55, l * 0.26), dark)
+			_detail_box(Vector3(0.02, 0.045, 0.16), Vector3(side2 * (_half_w(0.6) - 0.005), 0.72, -l * 0.06), chrome)
+			_detail_box(Vector3(0.02, 0.045, 0.14), Vector3(side2 * (_half_w(0.24) - 0.005), 0.74, l * 0.24), chrome)
+		var exhaust := MeshInstance3D.new()
+		var ex_mesh := CylinderMesh.new()
+		ex_mesh.top_radius = 0.045
+		ex_mesh.bottom_radius = 0.045
+		ex_mesh.height = 0.18
+		exhaust.mesh = ex_mesh
+		exhaust.material_override = chrome
+		exhaust.rotation.x = PI / 2.0
+		exhaust.position = Vector3(-0.45, 0.3, l / 2.0 + 0.02)
+		add_child(exhaust)
+		_engine_group = Node3D.new()
+		_engine_group.position = Vector3(0, 0.78, -1.5)
+		_engine_group.visible = false
+		add_child(_engine_group)
+		var block := MeshInstance3D.new()
+		var block_mesh := BoxMesh.new()
+		block_mesh.size = Vector3(0.68, 0.3, 0.55)
+		block.mesh = block_mesh
+		block.material_override = _mat(Color(0.22, 0.23, 0.25), 0.5, 0.7)
+		_engine_group.add_child(block)
+		var cover := MeshInstance3D.new()
+		var cover_mesh := BoxMesh.new()
+		cover_mesh.size = Vector3(0.56, 0.12, 0.42)
+		cover.mesh = cover_mesh
+		cover.material_override = _mat(Color(0.45, 0.08, 0.06), 0.4, 0.3)
+		cover.position.y = 0.21
+		_engine_group.add_child(cover)
+		for rib in 3:
+			var ribm := MeshInstance3D.new()
+			var rib_mesh := BoxMesh.new()
+			rib_mesh.size = Vector3(0.5, 0.03, 0.04)
+			ribm.mesh = rib_mesh
+			ribm.material_override = chrome
+			ribm.position = Vector3(0, 0.28, -0.13 + rib * 0.13)
+			_engine_group.add_child(ribm)
+		for pipe in 2:
+			var pipe_m := MeshInstance3D.new()
+			var pipe_mesh := CylinderMesh.new()
+			pipe_mesh.top_radius = 0.05
+			pipe_mesh.bottom_radius = 0.05
+			pipe_mesh.height = 0.34
+			pipe_m.mesh = pipe_mesh
+			pipe_m.material_override = chrome
+			pipe_m.rotation.z = PI / 2.0
+			pipe_m.position = Vector3(0, 0.3, -0.2 + pipe * 0.4)
+			_engine_group.add_child(pipe_m)
+		var pulley := MeshInstance3D.new()
+		var pulley_mesh := CylinderMesh.new()
+		pulley_mesh.top_radius = 0.1
+		pulley_mesh.bottom_radius = 0.1
+		pulley_mesh.height = 0.06
+		pulley.mesh = pulley_mesh
+		pulley.material_override = chrome
+		pulley.rotation.z = PI / 2.0
+		pulley.position = Vector3(0, 0.1, -0.32)
+		_engine_group.add_child(pulley)
+		_hood_pivot = Node3D.new()
+		_hood_pivot.position = Vector3(0, 0.81, -0.86)
+		add_child(_hood_pivot)
+		var hood := MeshInstance3D.new()
+		var hood_mesh := BoxMesh.new()
+		hood_mesh.size = Vector3(w * 0.76, 0.035, 1.16)
+		hood.mesh = hood_mesh
+		hood.material_override = _body_mat
+		hood.position = Vector3(0, 0.035, -0.62)
+		hood.rotation.x = -0.04
+		_hood_pivot.add_child(hood)
 	else:
 		var gold := StandardMaterial3D.new()
 		gold.albedo_color = spec["accent"]
@@ -566,6 +718,70 @@ func _build_details() -> void:
 		_detail_box(Vector3(0.035, 0.4, 1.5), Vector3(w / 2.0 - 0.03, 2.2, -2.2), gold)
 		_detail_box(Vector3(0.035, 0.5, 3.0), Vector3(-w / 2.0 + 0.03, 1.85, 0.9), gold)
 		_detail_box(Vector3(0.035, 0.5, 3.0), Vector3(w / 2.0 - 0.03, 1.85, 0.9), gold)
+
+func _build_interior() -> void:
+	var dark := _mat(Color(0.1, 0.1, 0.12), 0.8)
+	var seat_mat := _mat(Color(0.16, 0.17, 0.2), 0.9)
+	var wheel_pos: Vector3
+	var dash_pos: Vector3
+	var seat_z: float
+	if car_id == "sedan":
+		wheel_pos = Vector3(-0.36, 0.92, -0.52)
+		dash_pos = Vector3(0, 0.86, -0.78)
+		seat_z = 0.12
+	else:
+		wheel_pos = Vector3(-0.72, 2.12, -2.5)
+		dash_pos = Vector3(0, 2.05, -2.75)
+		seat_z = -1.95
+	var dash := _detail_box(Vector3(spec["width"] * 0.72, 0.14, 0.3), dash_pos, dark)
+	dash.rotation.x = -0.15
+	var screen := MeshInstance3D.new()
+	var screen_mesh := BoxMesh.new()
+	screen_mesh.size = Vector3(0.3, 0.16, 0.02)
+	screen.mesh = screen_mesh
+	screen.material_override = _light_mat(Color(0.2, 0.5, 0.9), 1.6)
+	screen.position = dash_pos + Vector3(0.3, 0.08, 0.14)
+	screen.rotation.x = -0.15
+	add_child(screen)
+	for side in [-1.0, 1.0]:
+		var seat := MeshInstance3D.new()
+		var seat_mesh := BoxMesh.new()
+		seat_mesh.size = Vector3(0.48, 0.5, 0.5)
+		seat.mesh = seat_mesh
+		seat.material_override = seat_mat
+		seat.position = Vector3(side * spec["width"] * 0.18, spec["bottom_y"] + 0.42, seat_z)
+		add_child(seat)
+		var back := MeshInstance3D.new()
+		var back_mesh := BoxMesh.new()
+		back_mesh.size = Vector3(0.48, 0.55, 0.12)
+		back.mesh = back_mesh
+		back.material_override = seat_mat
+		back.position = Vector3(side * spec["width"] * 0.18, spec["bottom_y"] + 0.85, seat_z + 0.26)
+		back.rotation.x = 0.15
+		add_child(back)
+	var wheel_rig := Node3D.new()
+	wheel_rig.position = wheel_pos
+	wheel_rig.rotation.x = PI / 2.0 - 0.35
+	add_child(wheel_rig)
+	_steer_spin = Node3D.new()
+	wheel_rig.add_child(_steer_spin)
+	var rim := MeshInstance3D.new()
+	var rim_mesh := TorusMesh.new()
+	rim_mesh.inner_radius = 0.14
+	rim_mesh.outer_radius = 0.18
+	rim.mesh = rim_mesh
+	rim.material_override = dark
+	_steer_spin.add_child(rim)
+	for k in 3:
+		var spoke := MeshInstance3D.new()
+		var spoke_mesh := BoxMesh.new()
+		spoke_mesh.size = Vector3(0.035, 0.15, 0.02)
+		spoke.mesh = spoke_mesh
+		spoke.material_override = _mat(Color(0.25, 0.26, 0.28), 0.5, 0.6)
+		var a := TAU * float(k) / 3.0
+		spoke.position = Vector3(cos(a) * 0.08, sin(a) * 0.08, 0)
+		spoke.rotation.z = a - PI / 2.0
+		_steer_spin.add_child(spoke)
 
 func _glass_span(t1: float, t2: float, wfrac: float) -> void:
 	var l: float = spec["length"]
@@ -747,6 +963,11 @@ func _build_audio() -> void:
 	_engine_player.volume_db = -16.0
 	add_child(_engine_player)
 	_engine_player.play()
+	_wind_player = AudioStreamPlayer.new()
+	_wind_player.stream = Sfx.wind_loop()
+	_wind_player.volume_db = -60.0
+	add_child(_wind_player)
+	_wind_player.play()
 	_skid_player = AudioStreamPlayer.new()
 	_skid_player.stream = Sfx.skid_loop()
 	_skid_player.volume_db = -10.0

@@ -2,6 +2,7 @@ class_name GameUI
 extends CanvasLayer
 
 signal start_selected(car_id: String)
+signal select_changed(car_id: String)
 signal hold(id: String, pressed: bool)
 signal camera_toggled
 signal menu_requested
@@ -270,6 +271,7 @@ func _select(id: String) -> void:
 	selected_id = id
 	for key in _select_marks:
 		_select_marks[key].visible = key == id
+	select_changed.emit(id)
 
 func _hide_all() -> void:
 	_main_scr.visible = false

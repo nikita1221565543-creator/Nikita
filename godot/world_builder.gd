@@ -108,15 +108,10 @@ static func _city(root: Node3D) -> void:
 			walk_body.add_child(cs)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20260101
-	var transforms: Array[Transform3D] = []
-	var colors: Array[Color] = []
+	var type_transforms: Array = [[], [], [], []]
+	var roof_tr: Array[Transform3D] = []
 	var collider_body := StaticBody3D.new()
 	root.add_child(collider_body)
-	var palette := [
-		Color(0.55, 0.5, 0.46), Color(0.4, 0.44, 0.5), Color(0.62, 0.58, 0.52),
-		Color(0.45, 0.38, 0.34), Color(0.35, 0.42, 0.45), Color(0.58, 0.46, 0.4),
-		Color(0.5, 0.55, 0.58), Color(0.62, 0.52, 0.44),
-	]
 	for bz_i in 24:
 		var z := 130.0 - bz_i * 16.0
 		if absf(z + 60.0) < 13.0 or absf(z + 200.0) < 13.0:
@@ -132,15 +127,36 @@ static func _city(root: Node3D) -> void:
 			var h := rng.randf_range(7.0, 44.0)
 			var zz := z + rng.randf_range(-2.0, 2.0)
 			var b := Basis.IDENTITY.scaled(Vector3(w, h, d))
-			transforms.append(Transform3D(b, Vector3(x, h / 2.0, zz)))
-			colors.append(palette[rng.randi() % palette.size()])
+			var kind := rng.randi() % 4
+			(type_transforms[kind] as Array).append(Transform3D(b, Vector3(x, h / 2.0, zz)))
+			if rng.randf() < 0.4:
+				roof_tr.append(Transform3D(Basis.IDENTITY, Vector3(x + rng.randf_range(-2, 2), h + 0.6, zz + rng.randf_range(-2, 2))))
 			var cs2 := CollisionShape3D.new()
 			var bs2 := BoxShape3D.new()
 			bs2.size = Vector3(w, h, d)
 			cs2.shape = bs2
 			cs2.position = Vector3(x, h / 2.0, zz)
 			collider_body.add_child(cs2)
-	root.add_child(_multimesh(BoxMesh.new(), _mat(Color.WHITE, 0.85, 0.1), transforms, colors, true))
+	var bmesh := BoxMesh.new()
+	var tex_specs := [
+		[Color(0.28, 0.33, 0.4), Color(0.4, 0.6, 0.75), 0.12],
+		[Color(0.72, 0.66, 0.55), Color(0.22, 0.3, 0.38), 0.1],
+		[Color(0.52, 0.32, 0.26), Color(0.28, 0.34, 0.38), 0.08],
+		[Color(0.82, 0.82, 0.8), Color(0.32, 0.48, 0.58), 0.1],
+	]
+	for kind in 4:
+		var ts: Array = type_transforms[kind]
+		if ts.is_empty():
+			continue
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_texture = _window_tex(tex_specs[kind][0], tex_specs[kind][1], tex_specs[kind][2])
+		bmat.uv1_triplanar = true
+		bmat.uv1_scale = Vector3(0.16, 0.16, 0.16)
+		bmat.roughness = 0.75
+		root.add_child(_multimesh(bmesh, bmat, ts, [], false))
+	var roof_mesh := BoxMesh.new()
+	roof_mesh.size = Vector3(3.0, 1.2, 2.0)
+	root.add_child(_multimesh(roof_mesh, _mat(Color(0.45, 0.46, 0.48), 0.8), roof_tr, [], false))
 	var pole_tr: Array[Transform3D] = []
 	var head_tr: Array[Transform3D] = []
 	for sx2 in [-90.0, 0.0, 90.0]:
@@ -340,6 +356,51 @@ static func _dunes_patch(root: Node3D, noise: FastNoiseLite, cx: float, cz: floa
 	body.add_child(cs)
 	root.add_child(body)
 
+static func _window_tex(wall: Color, glass: Color, lit_chance: float) -> ImageTexture:
+	var img := Image.create(96, 192, false, Image.FORMAT_RGBA8)
+	img.fill(wall)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(wall.r8) * 31 + int(glass.g8)
+	var lit := Color(0.95, 0.88, 0.62)
+	for row in 12:
+		for col in 6:
+			var wx := 3 + col * 16
+			var wy := 4 + row * 16
+			var c := glass if rng.randf() > lit_chance else lit
+			var shade := rng.randf_range(0.7, 1.2)
+			for dx in 12:
+				for dy in 11:
+					img.set_pixel(wx + dx, wy + dy, Color(c.r * shade, c.g * shade, c.b * shade))
+	return ImageTexture.create_from_image(img)
+
+static func spawn_traffic(root: Node3D) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9091
+	var spawns := [
+		[0, 3.6, -1.0, [95.0, -55.0]],
+		[0, 3.6, -1.0, [-135.0, 125.0]],
+		[0, -3.6, 1.0, [90.0, -140.0]],
+		[0, -3.6, 1.0, [-80.0, 120.0]],
+		[1, -56.5, -1.0, [110.0, -40.0]],
+		[1, -63.5, 1.0, [-110.0, 30.0]],
+		[0, 86.5, -1.0, [40.0, -200.0]],
+		[0, -93.5, 1.0, [-160.0, 60.0]],
+	]
+	for s in spawns:
+		var car := TrafficCar.create(rng)
+		car.axis = s[0]
+		car.dir = s[2]
+		car.lo = -300.0 if s[0] == 0 else -150.0
+		car.hi = 130.0 if s[0] == 0 else 150.0
+		var lane: float = s[1]
+		var spots: Array = s[3]
+		var t: float = spots[rng.randi() % spots.size()]
+		if s[0] == 0:
+			car.position = Vector3(lane, 0.55, t)
+		else:
+			car.position = Vector3(t, 0.55, lane)
+		root.add_child(car)
+
 static func _marks(root: Node3D) -> void:
 	var dash_tr: Array[Transform3D] = []
 	var z := 130.0
@@ -366,7 +427,7 @@ static func _light(color: Color, energy: float) -> StandardMaterial3D:
 	m.emission_energy_multiplier = energy
 	return m
 
-static func _multimesh(mesh: Mesh, mat: Material, transforms: Array[Transform3D], colors: Array[Color], use_colors: bool) -> MultiMeshInstance3D:
+static func _multimesh(mesh: Mesh, mat: Material, transforms: Array, colors: Array, use_colors: bool) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	if use_colors:

@@ -26,7 +26,9 @@ func _ready() -> void:
 	ui.menu_requested.connect(_on_menu)
 	ui.restart_requested.connect(_on_restart)
 	ui.settings_changed.connect(_apply_settings)
+	ui.select_changed.connect(_on_select_changed)
 	_apply_settings(ui.set_shadows, ui.set_quality)
+	WorldBuilder.spawn_traffic(self)
 
 func _apply_settings(shadows: bool, quality: int) -> void:
 	if sun != null:
@@ -39,6 +41,10 @@ func _apply_settings(shadows: bool, quality: int) -> void:
 	add_child(cam)
 	cam.current = true
 	_spawn_preview("sedan")
+
+func _on_select_changed(id: String) -> void:
+	if mode == GameMode.MENU:
+		_spawn_preview(id)
 
 func _spawn_preview(id: String) -> void:
 	if preview != null:

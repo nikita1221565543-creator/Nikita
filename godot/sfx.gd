@@ -3,20 +3,42 @@ class_name Sfx
 const RATE := 22050
 
 static func engine_loop() -> AudioStreamWAV:
-	var loop_frames := 1200
+	var loop_frames := 1600
 	var samples := PackedFloat32Array()
 	samples.resize(loop_frames)
-	var harmonics := [1.0, 2.0, 3.0, 4.0, 5.5, 7.0]
-	var amps := [0.55, 0.3, 0.22, 0.16, 0.1, 0.06]
+	var harmonics := [0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
+	var amps := [0.4, 0.5, 0.32, 0.2, 0.14, 0.08, 0.05]
 	var base := float(RATE) / float(loop_frames)
+	var lp := 0.0
 	for i in loop_frames:
 		var t := float(i) / float(RATE)
 		var v := 0.0
 		for k in harmonics.size():
 			v += amps[k] * sin(TAU * base * harmonics[k] * t)
 		var th := float(i) / float(loop_frames)
-		v *= 0.85 + 0.15 * sin(TAU * th)
-		samples[i] = v * 0.5
+		var fire := pow(maxf(sin(TAU * th), 0.0), 2.0)
+		v += fire * 0.45
+		var white := randf() * 2.0 - 1.0
+		lp = lp * 0.965 + white * 0.035
+		v += lp * 2.4
+		v *= 0.82 + 0.18 * sin(TAU * th * 2.0)
+		samples[i] = v * 0.42
+	return _to_wav(samples, true)
+
+static func wind_loop() -> AudioStreamWAV:
+	var n := RATE
+	var samples := PackedFloat32Array()
+	samples.resize(n)
+	var lp1 := 0.0
+	var lp2 := 0.0
+	for i in n:
+		var white := randf() * 2.0 - 1.0
+		lp1 = lp1 * 0.985 + white * 0.015
+		lp2 = lp2 * 0.93 + lp1 * 0.07
+		var th := float(i) / float(n)
+		samples[i] = (lp2 * 5.0 + lp1 * 1.5) * (0.85 + 0.15 * sin(TAU * th))
+	for i in n:
+		samples[i] = clampf(samples[i], -0.6, 0.6)
 	return _to_wav(samples, true)
 
 static func skid_loop() -> AudioStreamWAV:
