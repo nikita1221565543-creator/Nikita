@@ -504,7 +504,7 @@ func _build_glass() -> void:
 	_shards = CPUParticles3D.new()
 	_shards.emitting = false
 	_shards.one_shot = true
-	_shards.amount = 28
+	_shards.amount = 20
 	_shards.lifetime = 1.4
 	_shards.explosiveness = 1.0
 	_shards.direction = Vector3(0, 1, 0)
@@ -579,7 +579,7 @@ func _break_glass(idx: int) -> void:
 func _build_particles() -> void:
 	_smoke = CPUParticles3D.new()
 	_smoke.emitting = false
-	_smoke.amount = 34
+	_smoke.amount = 22
 	_smoke.lifetime = 2.2
 	_smoke.position = Vector3(0, spec["body_top"] + 0.15, -spec["length"] * 0.32)
 	_smoke.direction = Vector3(0, 1, 0)

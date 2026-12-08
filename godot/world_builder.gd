@@ -34,11 +34,9 @@ static func _environment(root: Node3D) -> void:
 	env.ambient_light_energy = 1.0
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 6.0
-	env.glow_enabled = true
-	env.glow_intensity = 0.4
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.73, 0.78, 0.87)
-	env.fog_density = 0.0012
+	env.fog_density = 0.0018
 	wenv.environment = env
 	root.add_child(wenv)
 	var sun := DirectionalLight3D.new()
@@ -46,7 +44,7 @@ static func _environment(root: Node3D) -> void:
 	sun.light_energy = 1.3
 	sun.light_color = Color(1.0, 0.96, 0.9)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 160.0
+	sun.directional_shadow_max_distance = 90.0
 	root.add_child(sun)
 
 static func _ground(root: Node3D) -> void:
@@ -152,9 +150,9 @@ static func _city(root: Node3D) -> void:
 		lamp_body.add_child(cs2)
 	var trunk_tr: Array[Transform3D] = []
 	var leaf_tr: Array[Transform3D] = []
-	for i in 36:
+	for i in 24:
 		var side4 := 1.0 if i % 2 == 0 else -1.0
-		var z4 := 42.0 - i * 8.0 + rng.randf_range(-3.0, 3.0)
+		var z4 := 42.0 - i * 12.0 + rng.randf_range(-3.0, 3.0)
 		var x4 := side4 * (ROAD_W / 2.0 + 9.0 + rng.randf_range(0.0, 22.0))
 		var s := rng.randf_range(0.8, 1.5)
 		trunk_tr.append(Transform3D(Basis.IDENTITY.scaled(Vector3(s, s, s)), Vector3(x4, 0.9 * s, z4)))
@@ -219,7 +217,7 @@ static func _desert(root: Node3D) -> void:
 	for side in [-1.0, 1.0]:
 		_dunes_patch(root, noise, side * (12.0 + 63.0), -660.0, side)
 	var cacti_tr: Array[Transform3D] = []
-	for i in 60:
+	for i in 40:
 		var z := rng.randf_range(-470.0, -860.0)
 		var x := rng.randf_range(-95.0, 95.0)
 		if absf(x) < 11.0:
@@ -234,7 +232,7 @@ static func _desert(root: Node3D) -> void:
 	var rock_tr: Array[Transform3D] = []
 	var rock_body := StaticBody3D.new()
 	root.add_child(rock_body)
-	for i in 46:
+	for i in 30:
 		var z := rng.randf_range(-470.0, -870.0)
 		var x := rng.randf_range(-100.0, 100.0)
 		if absf(x) < 10.0:
