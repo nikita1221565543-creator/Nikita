@@ -47,7 +47,7 @@ func _on_start(id: String) -> void:
 		car.queue_free()
 		car = null
 	car = PlayerCar.create(id)
-	car.position = Vector3(0, 1.6, 20)
+	car.position = Vector3(0, 1.2, 20)
 	add_child(car)
 	car.impacted.connect(_on_impact)
 	car.wrecked.connect(_on_wrecked)
@@ -79,7 +79,7 @@ func _on_restart() -> void:
 	if car != null:
 		car.queue_free()
 	car = PlayerCar.create(current_id)
-	car.position = Vector3(0, 1.6, 20)
+	car.position = Vector3(0, 1.2, 20)
 	add_child(car)
 	car.impacted.connect(_on_impact)
 	car.wrecked.connect(_on_wrecked)
@@ -102,6 +102,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	shake = maxf(0.0, shake - dt * 2.5)
+	if car != null:
+		car.controls = controls
 	if mode == GameMode.MENU:
 		menu_time += dt
 		var target := Vector3(0, 1.4, 0)

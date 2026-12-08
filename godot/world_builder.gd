@@ -64,7 +64,10 @@ static func _ground(root: Node3D) -> void:
 	root.add_child(sand)
 	var body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
-	shape.shape = WorldBoundaryShape3D.new()
+	var ground_box := BoxShape3D.new()
+	ground_box.size = Vector3(2400, 2, 2400)
+	shape.shape = ground_box
+	shape.position = Vector3(0, -0.97, -300)
 	body.add_child(shape)
 	root.add_child(body)
 

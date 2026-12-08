@@ -28,6 +28,8 @@ const CARS := {
 		"stiffness": 42.0,
 		"travel": 0.22,
 		"rest": 0.28,
+		"node_y": 0.0,
+		"max_susp": 15000.0,
 		"damping_c": 0.7,
 		"damping_r": 1.1,
 		"shape_pow": 2.8,
@@ -67,6 +69,8 @@ const CARS := {
 		"stiffness": 58.0,
 		"travel": 0.3,
 		"rest": 0.35,
+		"node_y": 0.06,
+		"max_susp": 25000.0,
 		"damping_c": 0.9,
 		"damping_r": 1.3,
 		"shape_pow": 4.2,
@@ -146,17 +150,17 @@ func _physics_process(dt: float) -> void:
 	if damage > 0.7:
 		power *= 0.55
 	var gas: bool = controls["gas"]
-	var brake: bool = controls["brake"]
+	var braking: bool = controls["brake"]
 	engine_force = 0.0
 	brake = 0.0
 	if f_speed * 3.6 < max_ms:
 		if gas:
-			engine_force = power
-	if brake:
+			engine_force = -power
+	if braking:
 		if f_speed > 1.0:
 			brake = spec["brake_force"]
 		elif f_speed > -max_ms * 0.4:
-			engine_force = -power * 0.5
+			engine_force = power * 0.5
 		else:
 			brake = spec["brake_force"]
 	var steer_target: float = spec["max_steer"] * ((1.0 if controls["left"] else 0.0) - (1.0 if controls["right"] else 0.0))
@@ -186,12 +190,15 @@ func _update_wheels_visual(dt: float) -> void:
 		var wheel: VehicleWheel3D = w["node"]
 		vis.rotate_object_local(Vector3(-1, 0, 0), wheel.get_rpm() / 60.0 * TAU * dt)
 
+var _grace := 0.0
+
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	_grace += state.get_step()
 	var v := state.linear_velocity
 	var dv := v - _prev_vel
 	_prev_vel = v
 	var strength := dv.length()
-	if strength > 5.0:
+	if strength > 6.5 and _grace > 0.6:
 		var pos := global_position
 		if state.get_contact_count() > 0:
 			pos = state.get_contact_local_position(0)
@@ -353,15 +360,13 @@ func _rebuild_mesh() -> void:
 	_hull_mesh_instance.mesh = mesh
 
 func _build_body() -> void:
-	var shapes := Node3D.new()
-	add_child(shapes)
 	var low := CollisionShape3D.new()
 	var low_box := BoxShape3D.new()
 	var body_h: float = spec["body_top"] - spec["bottom_y"]
 	low_box.size = Vector3(spec["width"] * 0.9, body_h, spec["length"] * 0.94)
 	low.shape = low_box
 	low.position = Vector3(0, spec["bottom_y"] + body_h / 2.0, 0)
-	shapes.add_child(low)
+	add_child(low)
 	var cabin_h: float = spec["cabin_h"]
 	if cabin_h > 0.1:
 		var cab := CollisionShape3D.new()
@@ -371,7 +376,7 @@ func _build_body() -> void:
 		cab.shape = cab_box
 		var cab_t: float = (spec["cabin_from"] + spec["cabin_to"]) / 2.0
 		cab.position = Vector3(0, spec["body_top"] + cabin_h / 2.0, (0.5 - cab_t) * spec["length"])
-		shapes.add_child(cab)
+		add_child(cab)
 
 func _build_wheels() -> void:
 	var r: float = spec["wheel_r"]
@@ -392,12 +397,13 @@ func _build_wheels() -> void:
 			w.suspension_travel = spec["travel"]
 			w.suspension_stiffness = spec["stiffness"]
 			w.wheel_friction_slip = 3.2
+			w.suspension_max_force = spec["max_susp"]
 			w.damping_compression = spec["damping_c"]
 			w.damping_relaxation = spec["damping_r"]
 			w.wheel_roll_influence = 0.06 if car_id == "sedan" else 0.02
 			w.use_as_steering = axle["steer"]
 			w.use_as_traction = axle["traction"]
-			w.position = Vector3(side * half_track, r + spec["rest"], axle["z"])
+			w.position = Vector3(side * half_track, spec["node_y"], axle["z"])
 			var vis := Node3D.new()
 			var tire := MeshInstance3D.new()
 			var tire_mesh := CylinderMesh.new()

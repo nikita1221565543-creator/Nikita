@@ -22,6 +22,8 @@ func _process(_delta: float) -> bool:
 	if frames == 15:
 		main_node.call("_on_start", "sedan")
 	elif frames == 20:
+		var car0 = main_node.get("car")
+		_check(car0 != null and car0.global_position.y > 0.3, "sedan stands on ground at start, y=" + str(snapped(car0.global_position.y, 0.1)) if car0 != null else "sedan missing at start")
 		var controls: Dictionary = main_node.get("controls")
 		controls["gas"] = true
 	elif frames == 260:
@@ -33,6 +35,7 @@ func _process(_delta: float) -> bool:
 			var speed: float = car.call("get_speed_kmh")
 			print("SMOKE: sedan speed = ", speed)
 			_check(speed > 15.0, "sedan accelerates, got " + str(speed))
+			_check(car.global_position.y > 0.3, "sedan still on ground after driving, y=" + str(snapped(car.global_position.y, 0.1)))
 			car.call("deform_at", Vector3(1.2, 0.6, -1.5), 1.2)
 			_check(car.get("damage") >= 0.0, "deform_at runs without error")
 	elif frames == 270:
@@ -50,6 +53,7 @@ func _process(_delta: float) -> bool:
 			var speed: float = car.call("get_speed_kmh")
 			print("SMOKE: truck speed = ", speed)
 			_check(speed > 8.0, "truck accelerates, got " + str(speed))
+			_check(car.global_position.y > 0.4, "truck stands on ground, y=" + str(snapped(car.global_position.y, 0.1)))
 			var wheels: Array = car.get("_wheels")
 			_check(wheels.size() == 6, "truck has 6 wheels, got " + str(wheels.size()))
 		main_node.call("_on_menu")
