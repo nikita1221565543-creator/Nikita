@@ -214,41 +214,57 @@ func _build_hud() -> void:
 	menu_btn.custom_minimum_size = Vector2(70, 34)
 	menu_btn.pressed.connect(func(): menu_requested.emit())
 	btn_row.add_child(menu_btn)
-	var left_box := HBoxContainer.new()
-	left_box.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	left_box.offset_left = 14
-	left_box.offset_top = -112
-	left_box.offset_bottom = -14
-	left_box.add_theme_constant_override("separation", 10)
-	_hud.add_child(left_box)
-	var l_btn := _button("◀", 40, Color(0.18, 0.22, 0.3))
-	l_btn.custom_minimum_size = Vector2(88, 88)
-	_bind_hold(l_btn, "left")
-	left_box.add_child(l_btn)
-	var r_btn := _button("▶", 40, Color(0.18, 0.22, 0.3))
-	r_btn.custom_minimum_size = Vector2(88, 88)
-	_bind_hold(r_btn, "right")
-	left_box.add_child(r_btn)
-	var right_controls := HBoxContainer.new()
-	right_controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	right_controls.offset_right = -14
-	right_controls.offset_top = -120
-	right_controls.offset_bottom = -14
-	right_controls.add_theme_constant_override("separation", 10)
-	right_controls.alignment = BoxContainer.ALIGNMENT_END
-	_hud.add_child(right_controls)
-	var brake_btn := _button("ТОРМОЗ", 19, Color(0.6, 0.14, 0.1))
-	brake_btn.custom_minimum_size = Vector2(100, 98)
-	_bind_hold(brake_btn, "brake")
-	right_controls.add_child(brake_btn)
-	var gas_btn := _button("ГАЗ", 24, Color(0.12, 0.5, 0.16))
-	gas_btn.custom_minimum_size = Vector2(124, 98)
-	_bind_hold(gas_btn, "gas")
-	right_controls.add_child(gas_btn)
+	var left_group := Control.new()
+	left_group.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	left_group.offset_left = 14
+	left_group.offset_top = -112
+	left_group.offset_bottom = -14
+	left_group.offset_right = 204
+	left_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(left_group)
+	_touch_hold(left_group, "◀", Vector2(0, 0), Vector2(88, 98), Color(0.18, 0.22, 0.3), 36, "left")
+	_touch_hold(left_group, "▶", Vector2(102, 0), Vector2(88, 98), Color(0.18, 0.22, 0.3), 36, "right")
+	var right_group := Control.new()
+	right_group.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	right_group.offset_left = -252
+	right_group.offset_top = -120
+	right_group.offset_bottom = -14
+	right_group.offset_right = -14
+	right_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(right_group)
+	_touch_hold(right_group, "ТОРМОЗ", Vector2(0, 0), Vector2(112, 106), Color(0.6, 0.14, 0.1), 19, "brake")
+	_touch_hold(right_group, "ГАЗ", Vector2(126, 0), Vector2(112, 106), Color(0.12, 0.5, 0.16), 24, "gas")
 
-func _bind_hold(b: Button, id: String) -> void:
-	b.button_down.connect(func(): hold.emit(id, true))
-	b.button_up.connect(func(): hold.emit(id, false))
+func _touch_hold(parent: Control, text: String, pos: Vector2, size: Vector2, bg: Color, font_size: int, id: String) -> void:
+	var wrap := Control.new()
+	wrap.position = pos
+	wrap.size = size
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(wrap)
+	var panel := Panel.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	panel.add_theme_stylebox_override("panel", _style(bg, 12))
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(panel)
+	var label := _label(text, font_size, Color.WHITE)
+	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	wrap.add_child(label)
+	var tsb := TouchScreenButton.new()
+	var shape := RectangleShape2D.new()
+	shape.size = size
+	tsb.shape = shape
+	tsb.position = size / 2.0
+	wrap.add_child(tsb)
+	tsb.pressed.connect(_on_hold_pressed.bind(id, panel, bg))
+	tsb.released.connect(_on_hold_released.bind(id, panel, bg))
+
+func _on_hold_pressed(id: String, panel: Panel, bg: Color) -> void:
+	panel.add_theme_stylebox_override("panel", _style(bg.lightened(0.3), 12))
+	hold.emit(id, true)
+
+func _on_hold_released(id: String, panel: Panel, bg: Color) -> void:
+	panel.add_theme_stylebox_override("panel", _style(bg, 12))
+	hold.emit(id, false)
 
 func _build_wrecked() -> void:
 	_wrecked = Control.new()
