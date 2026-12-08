@@ -6,9 +6,16 @@ signal hold(id: String, pressed: bool)
 signal camera_toggled
 signal menu_requested
 signal restart_requested
+signal settings_changed(shadows: bool, quality: int)
+
+const SETTINGS_PATH := "user://settings.cfg"
 
 var selected_id := "sedan"
-var _menu: Control
+var set_shadows := true
+var set_quality := 1
+var _main_scr: Control
+var _settings_scr: Control
+var _select_scr: Control
 var _hud: Control
 var _wrecked: Control
 var _speed_label: Label
@@ -16,12 +23,30 @@ var _damage_bar: ProgressBar
 var _car_label: Label
 var _cards := {}
 var _select_marks := {}
+var _shadow_btn: Button
+var _quality_btn: Button
+const QUALITY_NAMES := ["НИЗКОЕ", "СРЕДНЕЕ", "ВЫСОКОЕ"]
 
 func _ready() -> void:
-	_build_menu()
+	_load_settings()
+	_build_main()
+	_build_settings()
+	_build_select()
 	_build_hud()
 	_build_wrecked()
-	show_menu()
+	show_main()
+
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		set_shadows = cfg.get_value("gfx", "shadows", true)
+		set_quality = clampi(int(cfg.get_value("gfx", "quality", 1)), 0, 2)
+
+func save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("gfx", "shadows", set_shadows)
+	cfg.set_value("gfx", "quality", set_quality)
+	cfg.save(SETTINGS_PATH)
 
 func _full(control: Control) -> void:
 	control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -60,6 +85,99 @@ func _button(text: String, font_size: int, bg: Color) -> Button:
 	b.add_theme_stylebox_override("pressed", _style(bg.darkened(0.25), 12))
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	return b
+
+func _screen_bg() -> Control:
+	var scr := Control.new()
+	scr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(scr)
+	_full(scr)
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.06, 0.1, 0.85)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scr.add_child(bg)
+	_full(bg)
+	return scr
+
+func _build_main() -> void:
+	_main_scr = _screen_bg()
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 30
+	box.offset_right = -30
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 14)
+	_main_scr.add_child(box)
+	box.add_child(_label("ГОНКИ 3D", 46, Color(1.0, 0.82, 0.25), 10))
+	box.add_child(_label("ГОРОД • ШОССЕ • ПУСТЫНЯ", 16, Color(0.75, 0.78, 0.85)))
+	var play := _button("ИГРАТЬ", 30, Color(0.15, 0.55, 0.2))
+	play.custom_minimum_size = Vector2(260, 60)
+	var wrap1 := HBoxContainer.new()
+	wrap1.alignment = BoxContainer.ALIGNMENT_CENTER
+	wrap1.add_child(play)
+	box.add_child(wrap1)
+	play.pressed.connect(func(): show_menu())
+	var opts := _button("НАСТРОЙКИ", 22, Color(0.22, 0.28, 0.4))
+	opts.custom_minimum_size = Vector2(200, 48)
+	var wrap2 := HBoxContainer.new()
+	wrap2.alignment = BoxContainer.ALIGNMENT_CENTER
+	wrap2.add_child(opts)
+	box.add_child(wrap2)
+	opts.pressed.connect(func(): show_settings())
+	box.add_child(_label("Палец по экрану — камера. Слева руль, справа газ и тормоз.", 13, Color(0.6, 0.63, 0.7)))
+
+func _build_settings() -> void:
+	_settings_scr = _screen_bg()
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 30
+	box.offset_right = -30
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 16)
+	_settings_scr.add_child(box)
+	box.add_child(_label("НАСТРОЙКИ", 34, Color(1.0, 0.82, 0.25), 8))
+	box.add_child(_label("ГРАФИКА", 17, Color(0.7, 0.74, 0.82)))
+	var row1 := HBoxContainer.new()
+	row1.alignment = BoxContainer.ALIGNMENT_CENTER
+	row1.add_theme_constant_override("separation", 12)
+	var l1 := _label("Тени", 19)
+	l1.custom_minimum_size.x = 130
+	row1.add_child(l1)
+	_shadow_btn = _button("ВКЛ" if set_shadows else "ВЫКЛ", 19, Color(0.2, 0.45, 0.3))
+	_shadow_btn.custom_minimum_size = Vector2(150, 46)
+	_shadow_btn.pressed.connect(_toggle_shadows)
+	row1.add_child(_shadow_btn)
+	box.add_child(row1)
+	var row2 := HBoxContainer.new()
+	row2.alignment = BoxContainer.ALIGNMENT_CENTER
+	row2.add_theme_constant_override("separation", 12)
+	var l2 := _label("Качество", 19)
+	l2.custom_minimum_size.x = 130
+	row2.add_child(l2)
+	_quality_btn = _button(QUALITY_NAMES[set_quality], 19, Color(0.25, 0.35, 0.5))
+	_quality_btn.custom_minimum_size = Vector2(150, 46)
+	_quality_btn.pressed.connect(_toggle_quality)
+	row2.add_child(_quality_btn)
+	box.add_child(row2)
+	box.add_child(_label("Низкое качество — плавнее на слабых телефонах", 13, Color(0.6, 0.63, 0.7)))
+	var back := _button("НАЗАД", 22, Color(0.3, 0.3, 0.35))
+	back.custom_minimum_size = Vector2(170, 48)
+	var wrap := HBoxContainer.new()
+	wrap.alignment = BoxContainer.ALIGNMENT_CENTER
+	wrap.add_child(back)
+	box.add_child(wrap)
+	back.pressed.connect(func(): show_main())
+
+func _toggle_shadows() -> void:
+	set_shadows = not set_shadows
+	_shadow_btn.text = "ВКЛ" if set_shadows else "ВЫКЛ"
+	save_settings()
+	settings_changed.emit(set_shadows, set_quality)
+
+func _toggle_quality() -> void:
+	set_quality = (set_quality + 1) % 3
+	_quality_btn.text = QUALITY_NAMES[set_quality]
+	save_settings()
+	settings_changed.emit(set_shadows, set_quality)
 
 func _stat_bar(parent: Control, name_text: String, value: float, color: Color) -> void:
 	var row := HBoxContainer.new()
@@ -115,21 +233,8 @@ func _card(id: String) -> Button:
 	_cards[id] = card
 	return card
 
-func _select(id: String) -> void:
-	selected_id = id
-	for key in _select_marks:
-		_select_marks[key].visible = key == id
-
-func _build_menu() -> void:
-	_menu = Control.new()
-	_menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_menu)
-	_full(_menu)
-	var bg := ColorRect.new()
-	bg.color = Color(0.05, 0.06, 0.1, 0.82)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_menu.add_child(bg)
-	_full(bg)
+func _build_select() -> void:
+	_select_scr = _screen_bg()
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	box.offset_top = 10
@@ -138,11 +243,8 @@ func _build_menu() -> void:
 	box.offset_right = -24
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 8)
-	_menu.add_child(box)
-	var title := _label("ГОНКИ 3D", 38, Color(1.0, 0.82, 0.25), 8)
-	box.add_child(title)
-	var sub := _label("GODOT EDITION • ГОРОД, ШОССЕ И ПУСТЫНЯ В ОДНОЙ КАРТЕ", 15, Color(0.75, 0.78, 0.85))
-	box.add_child(sub)
+	_select_scr.add_child(box)
+	box.add_child(_label("ВЫБОР МАШИНЫ", 32, Color(1.0, 0.82, 0.25), 8))
 	var cards := HBoxContainer.new()
 	cards.alignment = BoxContainer.ALIGNMENT_CENTER
 	cards.add_theme_constant_override("separation", 18)
@@ -156,8 +258,48 @@ func _build_menu() -> void:
 	wrap.add_child(start)
 	box.add_child(wrap)
 	start.pressed.connect(func(): start_selected.emit(selected_id))
-	var hint := _label("Руль слева, газ и тормоз справа. Палец по экрану — камера.", 13, Color(0.6, 0.63, 0.7))
-	box.add_child(hint)
+	var back := _button("НАЗАД", 18, Color(0.3, 0.3, 0.35))
+	back.custom_minimum_size = Vector2(150, 42)
+	var wrap2 := HBoxContainer.new()
+	wrap2.alignment = BoxContainer.ALIGNMENT_CENTER
+	wrap2.add_child(back)
+	box.add_child(wrap2)
+	back.pressed.connect(func(): show_main())
+
+func _select(id: String) -> void:
+	selected_id = id
+	for key in _select_marks:
+		_select_marks[key].visible = key == id
+
+func _hide_all() -> void:
+	_main_scr.visible = false
+	_settings_scr.visible = false
+	_select_scr.visible = false
+	_hud.visible = false
+	_wrecked.visible = false
+
+func show_main() -> void:
+	_hide_all()
+	_main_scr.visible = true
+
+func show_settings() -> void:
+	_hide_all()
+	_settings_scr.visible = true
+
+func show_menu() -> void:
+	_hide_all()
+	_select_scr.visible = true
+	_select(selected_id)
+
+func show_hud(car_name: String) -> void:
+	_hide_all()
+	_hud.visible = true
+	_car_label.text = car_name
+	set_speed(0.0)
+	set_damage(0.0)
+
+func show_wrecked() -> void:
+	_wrecked.visible = true
 
 func _build_hud() -> void:
 	_hud = Control.new()
@@ -289,23 +431,6 @@ func _build_wrecked() -> void:
 	wrap.add_child(again)
 	box.add_child(wrap)
 	again.pressed.connect(func(): restart_requested.emit())
-
-func show_menu() -> void:
-	_menu.visible = true
-	_hud.visible = false
-	_wrecked.visible = false
-	_select(selected_id)
-
-func show_hud(car_name: String) -> void:
-	_menu.visible = false
-	_wrecked.visible = false
-	_hud.visible = true
-	_car_label.text = car_name
-	set_speed(0.0)
-	set_damage(0.0)
-
-func show_wrecked() -> void:
-	_wrecked.visible = true
 
 func set_speed(kmh: float) -> void:
 	_speed_label.text = str(int(round(kmh)))

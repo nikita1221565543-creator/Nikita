@@ -14,9 +14,10 @@ var orbit_pitch := 0.28
 var shake := 0.0
 var menu_time := 0.0
 var preview: PlayerCar
+var sun: DirectionalLight3D
 
 func _ready() -> void:
-	WorldBuilder.build(self)
+	sun = WorldBuilder.build(self)
 	ui = GameUI.new()
 	add_child(ui)
 	ui.start_selected.connect(_on_start)
@@ -24,6 +25,15 @@ func _ready() -> void:
 	ui.camera_toggled.connect(_on_camera)
 	ui.menu_requested.connect(_on_menu)
 	ui.restart_requested.connect(_on_restart)
+	ui.settings_changed.connect(_apply_settings)
+	_apply_settings(ui.set_shadows, ui.set_quality)
+
+func _apply_settings(shadows: bool, quality: int) -> void:
+	if sun != null:
+		sun.shadow_enabled = shadows
+	var vp := get_viewport()
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = [0.55, 0.75, 1.0][quality]
 	cam = Camera3D.new()
 	cam.fov = 72.0
 	add_child(cam)

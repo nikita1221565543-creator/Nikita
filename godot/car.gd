@@ -36,16 +36,13 @@ const CARS := {
 		"sections": 24,
 		"ring": 16,
 		"com_y": 0.35,
+		"tumble": 0.22,
+		"profile": [[0.0, 0.8], [0.12, 0.85], [0.24, 0.92], [0.38, 1.23], [0.56, 1.26], [0.68, 0.79], [0.95, 0.73], [1.0, 0.62]],
+		"boxes": [[0.4, 0.7, 1.02, 0.5]],
 		"cockpit": Vector3(0, 1.08, -0.3),
 		"axles": [
 			{"z": -1.48, "steer": true, "traction": false},
 			{"z": 1.48, "steer": false, "traction": true},
-		],
-		"glass": [
-			{"pos": Vector3(0, 1.03, -0.78), "rot": Vector3(-28, 0, 0), "size": Vector3(1.42, 0.55, 0.05)},
-			{"pos": Vector3(0, 1.03, 0.76), "rot": Vector3(28, 0, 0), "size": Vector3(1.34, 0.5, 0.05)},
-			{"pos": Vector3(-0.9, 1.0, -0.05), "rot": Vector3.ZERO, "size": Vector3(0.05, 0.42, 1.55)},
-			{"pos": Vector3(0.9, 1.0, -0.05), "rot": Vector3.ZERO, "size": Vector3(0.05, 0.42, 1.55)},
 		],
 	},
 	"truck": {
@@ -77,16 +74,14 @@ const CARS := {
 		"sections": 26,
 		"ring": 16,
 		"com_y": 0.9,
+		"tumble": 0.02,
+		"profile": [[0.0, 2.3], [0.03, 2.42], [0.68, 2.42], [0.72, 2.8], [0.96, 2.8], [1.0, 1.2]],
+		"boxes": [[0.74, 0.97, 1.95, 1.7], [0.05, 0.7, 1.76, 1.3]],
 		"cockpit": Vector3(0, 2.45, -2.2),
 		"axles": [
 			{"z": -2.45, "steer": true, "traction": false},
 			{"z": 1.5, "steer": false, "traction": true},
 			{"z": 2.7, "steer": false, "traction": true},
-		],
-		"glass": [
-			{"pos": Vector3(0, 2.32, -3.12), "rot": Vector3(-10, 0, 0), "size": Vector3(2.25, 0.85, 0.06)},
-			{"pos": Vector3(-1.18, 2.25, -2.1), "rot": Vector3.ZERO, "size": Vector3(0.06, 0.62, 1.0)},
-			{"pos": Vector3(1.18, 2.25, -2.1), "rot": Vector3.ZERO, "size": Vector3(0.06, 0.62, 1.0)},
 		],
 	},
 }
@@ -109,6 +104,8 @@ var _tail_mat: StandardMaterial3D
 var _smoke: CPUParticles3D
 var _shards: CPUParticles3D
 var _wheels: Array = []
+var _bumpers := {}
+var _sparks: CPUParticles3D
 var _prev_vel := Vector3.ZERO
 var _engine_player: AudioStreamPlayer
 var _skid_player: AudioStreamPlayer
@@ -189,6 +186,8 @@ func _update_wheels_visual(dt: float) -> void:
 		var vis: Node3D = w["vis"]
 		var wheel: VehicleWheel3D = w["node"]
 		vis.rotate_object_local(Vector3(-1, 0, 0), wheel.get_rpm() / 60.0 * TAU * dt)
+		var spring: Node3D = w["spring"]
+		spring.scale.y = clampf(spec["node_y"] + 0.02 - wheel.transform.origin.y, 0.1, spec["rest"] + spec["travel"] + 0.16)
 
 var _grace := 0.0
 
@@ -208,8 +207,15 @@ func _on_impact(world_pos: Vector3, strength: float) -> void:
 	if damage >= 1.0:
 		return
 	var local_pos := to_local(world_pos)
-	deform_at(local_pos, strength * 0.022)
-	damage = clampf(damage + strength * 0.012, 0.0, 1.0)
+	deform_at(local_pos, strength * 0.03)
+	_sparks.global_position = world_pos
+	_sparks.restart()
+	if strength > 13.0:
+		if local_pos.z < -spec["length"] * 0.3:
+			_detach_bumper("front", strength)
+		elif local_pos.z > spec["length"] * 0.3:
+			_detach_bumper("rear", strength)
+	damage = clampf(damage + strength * 0.013, 0.0, 1.0)
 	damaged.emit(damage)
 	impacted.emit(world_pos, strength)
 	_crash_player.volume_db = linear_to_db(clampf(strength / 40.0, 0.15, 1.0))
@@ -220,8 +226,36 @@ func _on_impact(world_pos: Vector3, strength: float) -> void:
 	_update_glass_stage()
 	_smoke.emitting = damage > 0.45
 
+func _detach_bumper(key: String, strength: float) -> void:
+	var mi: MeshInstance3D = _bumpers.get(key)
+	if mi == null or not mi.visible:
+		return
+	mi.visible = false
+	var box := BoxMesh.new()
+	box.size = (mi.mesh as BoxMesh).size
+	var debris := RigidBody3D.new()
+	var dm := MeshInstance3D.new()
+	dm.mesh = box
+	dm.material_override = mi.material_override
+	debris.add_child(dm)
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = box.size
+	cs.shape = shape
+	debris.add_child(cs)
+	debris.mass = 9.0
+	var parent := get_parent() if get_parent() != null else self
+	parent.add_child(debris)
+	debris.global_transform = mi.global_transform
+	var push := (mi.global_position - global_position).normalized()
+	if push.length_squared() < 0.5:
+		push = Vector3(0, 0.3, 1)
+	debris.linear_velocity = linear_velocity * 0.5 + push * (2.0 + strength * 0.12) + Vector3(0, 2.5, 0)
+	debris.angular_velocity = Vector3(randf_range(-6, 6), randf_range(-6, 6), randf_range(-6, 6))
+	get_tree().create_timer(9.0).timeout.connect(debris.queue_free)
+
 func deform_at(local_pos: Vector3, strength: float) -> void:
-	var radius: float = clampf(0.5 + strength * 0.6, 0.5, 1.8)
+	var radius: float = clampf(0.5 + strength * 0.6, 0.5, 2.0)
 	var push := (global_transform.origin - to_global(local_pos)).normalized()
 	if push.length_squared() < 0.5:
 		push = Vector3(0, 0.2, 1)
@@ -233,8 +267,8 @@ func deform_at(local_pos: Vector3, strength: float) -> void:
 			var falloff := 1.0 - dist / radius
 			var add := local_push * strength * falloff * falloff
 			var total := _dents[i] + add
-			if total.length() > 0.38:
-				total = total.normalized() * 0.38
+			if total.length() > 0.45:
+				total = total.normalized() * 0.45
 			_dents[i] = total
 	for i in _skeleton.size():
 		if _skeleton[i].distance_to(local_pos) < radius * 1.4:
@@ -242,20 +276,27 @@ func deform_at(local_pos: Vector3, strength: float) -> void:
 	_rebuild_mesh()
 
 func _top_y(t: float) -> float:
-	var top: float = spec["body_top"]
-	var c_from: float = spec["cabin_from"]
-	var c_to: float = spec["cabin_to"]
-	if t > c_from and t < c_to:
-		var u := (t - c_from) / (c_to - c_from)
-		top += spec["cabin_h"] * pow(sin(PI * u), 0.55 if car_id == "sedan" else 0.3)
-	return top
+	var pts: Array = spec["profile"]
+	var u: float = clampf(t, 0.0, 1.0)
+	for i in pts.size() - 1:
+		var t0: float = pts[i][0]
+		var t1: float = pts[i + 1][0]
+		if u <= t1:
+			var k: float = (u - t0) / maxf(t1 - t0, 0.0001)
+			var s := 0.5 - 0.5 * cos(k * PI)
+			return lerpf(pts[i][1], pts[i + 1][1], s)
+	return pts[pts.size() - 1][1]
 
 func _bottom_y(t: float) -> float:
 	return spec["bottom_y"] + 0.2 * pow(absf(t - 0.5) * 2.0, 3.0)
 
 func _half_w(t: float) -> float:
 	var hw: float = spec["width"] / 2.0
-	return hw * (0.62 + 0.38 * sin(PI * clampf(t, 0.02, 0.98)))
+	var u := absf(t - 0.5) * 2.0
+	hw *= 1.0 - 0.18 * pow(u, 3.0)
+	var roofk: float = clampf((_top_y(t) - spec["body_top"]) / maxf(spec["cabin_h"], 0.01), 0.0, 1.0)
+	hw *= 1.0 - spec["tumble"] * roofk
+	return hw
 
 func _build_hull_data() -> void:
 	var sections: int = spec["sections"]
@@ -285,19 +326,17 @@ func _build_hull_data() -> void:
 			var c2 := (s + 1) * ring + r
 			var d := (s + 1) * ring + r2
 			_indices.append_array([a, b2, d, a, d, c2])
-	var cap_start := verts.size()
 	var front_center := verts.size()
-	verts.append(Vector3(0, (_bottom_y(0.0) + _top_y(0.0)) / 2.0, -(spec["length"] / 2.0 + 0.02)))
+	verts.append(Vector3(0, (_bottom_y(1.0) + _top_y(1.0)) / 2.0, -(spec["length"] / 2.0 + 0.02)))
 	var rear_center := verts.size()
-	verts.append(Vector3(0, (_bottom_y(1.0) + _top_y(1.0)) / 2.0, spec["length"] / 2.0 + 0.02))
+	verts.append(Vector3(0, (_bottom_y(0.0) + _top_y(0.0)) / 2.0, spec["length"] / 2.0 + 0.02))
+	var nose_base: int = (spec["sections"] - 1) * ring
 	for r in ring:
-		cap_start = verts.size()
+		verts.append(verts[nose_base + r])
+		indices_around(nose_base, r, front_center, true)
+	for r in ring:
 		verts.append(verts[r])
-		indices_around(0, r, front_center, true)
-	for r in ring:
-		var base: int = (spec["sections"] - 1) * ring
-		verts.append(verts[base + r])
-		indices_around(base, r, rear_center, false)
+		indices_around(0, r, rear_center, false)
 	_base_verts = verts
 	_dents.resize(verts.size())
 	_skeleton = PackedVector3Array([
@@ -354,29 +393,34 @@ func _rebuild_mesh() -> void:
 	var mesh := st.commit()
 	var body_mat := StandardMaterial3D.new()
 	body_mat.albedo_color = spec["body_color"]
-	body_mat.metallic = 0.65
-	body_mat.roughness = 0.28
+	body_mat.metallic = 0.4
+	body_mat.roughness = 0.34
 	mesh.surface_set_material(0, body_mat)
 	_hull_mesh_instance.mesh = mesh
 
 func _build_body() -> void:
+	var body_h: float = spec["body_top"] - spec["bottom_y"]
 	var low := CollisionShape3D.new()
 	var low_box := BoxShape3D.new()
-	var body_h: float = spec["body_top"] - spec["bottom_y"]
 	low_box.size = Vector3(spec["width"] * 0.9, body_h, spec["length"] * 0.94)
 	low.shape = low_box
 	low.position = Vector3(0, spec["bottom_y"] + body_h / 2.0, 0)
 	add_child(low)
-	var cabin_h: float = spec["cabin_h"]
-	if cabin_h > 0.1:
-		var cab := CollisionShape3D.new()
-		var cab_box := BoxShape3D.new()
-		var cab_len: float = spec["length"] * (spec["cabin_to"] - spec["cabin_from"]) * 0.9
-		cab_box.size = Vector3(spec["width"] * 0.78, cabin_h, cab_len)
-		cab.shape = cab_box
-		var cab_t: float = (spec["cabin_from"] + spec["cabin_to"]) / 2.0
-		cab.position = Vector3(0, spec["body_top"] + cabin_h / 2.0, (0.5 - cab_t) * spec["length"])
-		add_child(cab)
+	for b in spec["boxes"]:
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		var t_mid: float = (b[0] + b[1]) / 2.0
+		box.size = Vector3(spec["width"] * 0.86, b[3], (b[1] - b[0]) * spec["length"] * 0.95)
+		cs.shape = box
+		cs.position = Vector3(0, b[2], (0.5 - t_mid) * spec["length"])
+		add_child(cs)
+
+func _mat(color: Color, rough := 0.9, metal := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = rough
+	m.metallic = metal
+	return m
 
 func _build_wheels() -> void:
 	var r: float = spec["wheel_r"]
@@ -404,6 +448,41 @@ func _build_wheels() -> void:
 			w.use_as_steering = axle["steer"]
 			w.use_as_traction = axle["traction"]
 			w.position = Vector3(side * half_track, spec["node_y"], axle["z"])
+			var arch := MeshInstance3D.new()
+			var arch_mesh := CylinderMesh.new()
+			arch_mesh.top_radius = r * 1.28
+			arch_mesh.bottom_radius = r * 1.28
+			arch_mesh.height = ww + 0.14
+			arch.mesh = arch_mesh
+			arch.material_override = _mat(Color(0.05, 0.05, 0.06), 0.95)
+			arch.rotation.z = PI / 2.0
+			arch.position = Vector3(side * (half_track - 0.02), spec["node_y"] + 0.02, axle["z"])
+			add_child(arch)
+			var spring := Node3D.new()
+			spring.position = Vector3(side * (half_track - ww * 0.5 - 0.06), spec["node_y"] + 0.02, axle["z"])
+			var coil_mat := StandardMaterial3D.new()
+			coil_mat.albedo_color = Color(0.85, 0.12, 0.1) if car_id == "sedan" else spec["accent"]
+			coil_mat.metallic = 0.7
+			coil_mat.roughness = 0.35
+			for i in 8:
+				var coil := MeshInstance3D.new()
+				var torus := TorusMesh.new()
+				torus.inner_radius = 0.07
+				torus.outer_radius = 0.16
+				coil.mesh = torus
+				coil.material_override = coil_mat
+				coil.position.y = -0.06 - i * 0.125
+				spring.add_child(coil)
+			var damper := MeshInstance3D.new()
+			var damper_mesh := CylinderMesh.new()
+			damper_mesh.top_radius = 0.032
+			damper_mesh.bottom_radius = 0.032
+			damper_mesh.height = 1.0
+			damper.mesh = damper_mesh
+			damper.material_override = _mat(Color(0.16, 0.17, 0.19), 0.4, 0.8)
+			damper.position.y = -0.5
+			spring.add_child(damper)
+			add_child(spring)
 			var vis := Node3D.new()
 			var tire := MeshInstance3D.new()
 			var tire_mesh := CylinderMesh.new()
@@ -427,7 +506,7 @@ func _build_wheels() -> void:
 			vis.add_child(rim)
 			w.add_child(vis)
 			add_child(w)
-			_wheels.append({"node": w, "vis": vis})
+			_wheels.append({"node": w, "vis": vis, "spring": spring})
 
 func _detail_box(size: Vector3, pos: Vector3, mat: StandardMaterial3D) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -456,37 +535,73 @@ func _light_mat(color: Color, energy: float) -> StandardMaterial3D:
 
 func _build_details() -> void:
 	var chrome := _chrome_mat()
+	var dark := _mat(Color(0.08, 0.08, 0.09), 0.6, 0.3)
 	var w: float = spec["width"]
 	var l: float = spec["length"]
 	var head := _light_mat(Color(1.0, 0.98, 0.9), 3.0)
 	_tail_mat = _light_mat(Color(0.9, 0.05, 0.02), 1.1)
 	if car_id == "sedan":
-		_detail_box(Vector3(w * 0.98, 0.16, 0.28), Vector3(0, 0.44, -l / 2.0 + 0.05), chrome)
-		_detail_box(Vector3(w * 0.98, 0.16, 0.28), Vector3(0, 0.44, l / 2.0 - 0.05), chrome)
-		_detail_box(Vector3(1.1, 0.22, 0.1), Vector3(0, 0.62, -l / 2.0 - 0.02), chrome)
-		_detail_box(Vector3(0.28, 0.16, 0.08), Vector3(-0.72, 0.62, -l / 2.0 - 0.03), head)
-		_detail_box(Vector3(0.28, 0.16, 0.08), Vector3(-0.36, 0.62, -l / 2.0 - 0.03), head)
-		_detail_box(Vector3(0.28, 0.16, 0.08), Vector3(0.36, 0.62, -l / 2.0 - 0.03), head)
-		_detail_box(Vector3(0.28, 0.16, 0.08), Vector3(0.72, 0.62, -l / 2.0 - 0.03), head)
-		_detail_box(Vector3(0.42, 0.15, 0.08), Vector3(-0.62, 0.6, l / 2.0 + 0.01), _tail_mat)
-		_detail_box(Vector3(0.42, 0.15, 0.08), Vector3(0.62, 0.6, l / 2.0 + 0.01), _tail_mat)
-		_detail_box(Vector3(0.04, 0.06, l * 0.72), Vector3(-w / 2.0 + 0.01, 0.55, 0), chrome)
-		_detail_box(Vector3(0.04, 0.06, l * 0.72), Vector3(w / 2.0 - 0.01, 0.55, 0), chrome)
+		_bumpers["front"] = _detail_box(Vector3(w * 0.92, 0.16, 0.22), Vector3(0, 0.42, -l / 2.0 + 0.02), dark)
+		_bumpers["rear"] = _detail_box(Vector3(w * 0.92, 0.16, 0.22), Vector3(0, 0.46, l / 2.0 - 0.02), dark)
+		_detail_box(Vector3(0.55, 0.13, 0.06), Vector3(0, 0.55, -l / 2.0 + 0.045), chrome)
+		_detail_box(Vector3(0.26, 0.12, 0.06), Vector3(-0.5, 0.55, -l / 2.0 + 0.04), head)
+		_detail_box(Vector3(0.26, 0.12, 0.06), Vector3(0.5, 0.55, -l / 2.0 + 0.04), head)
+		_detail_box(Vector3(0.4, 0.12, 0.06), Vector3(-0.55, 0.68, l / 2.0 - 0.045), _tail_mat)
+		_detail_box(Vector3(0.4, 0.12, 0.06), Vector3(0.55, 0.68, l / 2.0 - 0.045), _tail_mat)
+		_detail_box(Vector3(0.05, 0.1, l * 0.46), Vector3(-w / 2.0 + 0.03, 0.32, 0), dark)
+		_detail_box(Vector3(0.05, 0.1, l * 0.46), Vector3(w / 2.0 - 0.03, 0.32, 0), dark)
 	else:
 		var gold := StandardMaterial3D.new()
 		gold.albedo_color = spec["accent"]
 		gold.metallic = 0.9
 		gold.roughness = 0.3
-		_detail_box(Vector3(w * 0.98, 0.4, 0.3), Vector3(0, 0.72, -l / 2.0 + 0.05), chrome)
-		_detail_box(Vector3(2.2, 1.3, 0.12), Vector3(0, 1.62, -l / 2.0 - 0.02), chrome)
-		_detail_box(Vector3(0.5, 0.28, 0.08), Vector3(-0.95, 1.12, -l / 2.0 - 0.03), head)
-		_detail_box(Vector3(0.5, 0.28, 0.08), Vector3(0.95, 1.12, -l / 2.0 - 0.03), head)
-		_detail_box(Vector3(0.4, 0.2, 0.08), Vector3(-0.8, 1.12, l / 2.0 + 0.01), _tail_mat)
-		_detail_box(Vector3(0.4, 0.2, 0.08), Vector3(0.8, 1.12, l / 2.0 + 0.01), _tail_mat)
-		_detail_box(Vector3(0.03, 0.34, 2.4), Vector3(-w / 2.0 - 0.005, 1.95, -0.9), gold)
-		_detail_box(Vector3(0.03, 0.34, 2.4), Vector3(w / 2.0 + 0.005, 1.95, -0.9), gold)
-		_detail_box(Vector3(0.05, 0.12, 1.1), Vector3(-w / 2.0 - 0.02, 1.35, -0.9), gold)
-		_detail_box(Vector3(0.05, 0.12, 1.1), Vector3(w / 2.0 + 0.02, 1.35, -0.9), gold)
+		_bumpers["front"] = _detail_box(Vector3(w * 0.92, 0.4, 0.28), Vector3(0, 0.75, -l / 2.0 + 0.1), dark)
+		_bumpers["rear"] = _detail_box(Vector3(w * 0.92, 0.4, 0.28), Vector3(0, 0.9, l / 2.0 - 0.1), dark)
+		_detail_box(Vector3(1.9, 0.5, 0.1), Vector3(0, 1.45, -l / 2.0 + 0.09), dark)
+		_detail_box(Vector3(0.4, 0.25, 0.1), Vector3(-0.75, 1.45, -l / 2.0 + 0.09), head)
+		_detail_box(Vector3(0.4, 0.25, 0.1), Vector3(0.75, 1.45, -l / 2.0 + 0.09), head)
+		_detail_box(Vector3(0.45, 0.2, 0.08), Vector3(-0.85, 1.45, l / 2.0 - 0.09), _tail_mat)
+		_detail_box(Vector3(0.45, 0.2, 0.08), Vector3(0.85, 1.45, l / 2.0 - 0.09), _tail_mat)
+		_detail_box(Vector3(0.035, 0.4, 1.5), Vector3(-w / 2.0 + 0.03, 2.2, -2.2), gold)
+		_detail_box(Vector3(0.035, 0.4, 1.5), Vector3(w / 2.0 - 0.03, 2.2, -2.2), gold)
+		_detail_box(Vector3(0.035, 0.5, 3.0), Vector3(-w / 2.0 + 0.03, 1.85, 0.9), gold)
+		_detail_box(Vector3(0.035, 0.5, 3.0), Vector3(w / 2.0 - 0.03, 1.85, 0.9), gold)
+
+func _glass_span(t1: float, t2: float, wfrac: float) -> void:
+	var l: float = spec["length"]
+	var y1: float = _top_y(t1) - 0.03
+	var y2: float = _top_y(t2) - 0.03
+	var z1: float = (0.5 - t1) * l
+	var z2: float = (0.5 - t2) * l
+	var mid := Vector3(0, (y1 + y2) / 2.0, (z1 + z2) / 2.0)
+	var dir := Vector3(0, y2 - y1, z2 - z1).normalized()
+	var xax := Vector3(1, 0, 0)
+	var yax := dir.cross(xax).normalized()
+	var ln := Vector3(0, y2 - y1, z2 - z1).length() + 0.02
+	var hw: float = _half_w((t1 + t2) / 2.0) * wfrac
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(hw * 2.0, 0.03, ln)
+	mi.mesh = box
+	mi.material_override = _glass_clear_mat
+	mi.position = mid - yax * 0.02
+	mi.basis = Basis(xax, yax, dir)
+	add_child(mi)
+	_glass_meshes.append(mi)
+
+func _side_glass(t1: float, t2: float, y_lo: float, y_hi: float) -> void:
+	var l: float = spec["length"]
+	var t_mid := (t1 + t2) / 2.0
+	var hw: float = _half_w(t_mid)
+	var box := BoxMesh.new()
+	box.size = Vector3(0.03, y_hi - y_lo, (t2 - t1) * l * 0.9)
+	for side in [-1.0, 1.0]:
+		var pane := MeshInstance3D.new()
+		pane.mesh = box
+		pane.material_override = _glass_clear_mat
+		pane.position = Vector3(side * (hw - 0.035), (y_lo + y_hi) / 2.0, (0.5 - t_mid) * l)
+		add_child(pane)
+		_glass_meshes.append(pane)
 
 func _build_glass() -> void:
 	_glass_clear_mat = StandardMaterial3D.new()
@@ -497,16 +612,13 @@ func _build_glass() -> void:
 	_glass_crack_mat = _glass_clear_mat.duplicate()
 	_glass_crack_mat.albedo_texture = _make_crack_texture()
 	_glass_crack_mat.albedo_color = Color(0.7, 0.75, 0.8, 0.55)
-	for g in spec["glass"]:
-		var mi := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = g["size"]
-		mi.mesh = box
-		mi.material_override = _glass_clear_mat
-		mi.position = g["pos"]
-		mi.rotation_degrees = g["rot"]
-		add_child(mi)
-		_glass_meshes.append(mi)
+	if car_id == "sedan":
+		_glass_span(0.565, 0.675, 0.85)
+		_glass_span(0.25, 0.37, 0.82)
+		_side_glass(0.38, 0.62, 0.86, _top_y(0.47) - 0.09)
+	else:
+		_glass_span(0.955, 0.985, 0.88)
+		_side_glass(0.75, 0.94, 2.02, 2.62)
 	_shards = CPUParticles3D.new()
 	_shards.emitting = false
 	_shards.one_shot = true
@@ -583,6 +695,30 @@ func _break_glass(idx: int) -> void:
 	glass_broken.emit()
 
 func _build_particles() -> void:
+	_sparks = CPUParticles3D.new()
+	_sparks.emitting = false
+	_sparks.one_shot = true
+	_sparks.amount = 14
+	_sparks.lifetime = 0.45
+	_sparks.explosiveness = 1.0
+	_sparks.direction = Vector3(0, 1, 0)
+	_sparks.spread = 60.0
+	_sparks.initial_velocity_min = 3.0
+	_sparks.initial_velocity_max = 7.0
+	_sparks.gravity = Vector3(0, -9, 0)
+	_sparks.scale_amount_min = 0.5
+	_sparks.scale_amount_max = 1.0
+	var spark_mesh := BoxMesh.new()
+	spark_mesh.size = Vector3(0.06, 0.06, 0.06)
+	_sparks.mesh = spark_mesh
+	var spark_mat := StandardMaterial3D.new()
+	spark_mat.albedo_color = Color(1.0, 0.75, 0.25)
+	spark_mat.emission_enabled = true
+	spark_mat.emission = Color(1.0, 0.7, 0.2)
+	spark_mat.emission_energy_multiplier = 4.0
+	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_sparks.material_override = spark_mat
+	add_child(_sparks)
 	_smoke = CPUParticles3D.new()
 	_smoke.emitting = false
 	_smoke.amount = 22
