@@ -1,0 +1,11 @@
+Лицензии моделей и ассетов игры РУБЕЖ
+
+models/characters/soldier.glb
+  Источник: github.com/Orillusion/assets (gltfs/glb/Soldier.glb)
+  Модель: "Vanguard" ( soldier ), риг и анимации Idle/Walk/Run от Mixamo (mixamo.com, Adobe).
+  Используется в некоммерческом учебном проекте. Анимации: Idle, Walk, Run.
+
+models/weapons/, models/props/
+  Kenney (kenney.nl), лицензия CC0 1.0 (см. LICENSE-CC0-KENNEY.txt).
+
+Звуки в audio/ синтезированы для этого проекта.
