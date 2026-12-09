@@ -36,6 +36,9 @@ var spawn_protect := 0.0
 var last_fire_pos := Vector3.ZERO
 var last_fire_t := 0.0
 var piloting := false
+var riding := false
+var grenades := 4
+var gren_cd := 0.0
 
 const WEAPONS := [
 	{"id": "mg", "name": "АВТОМАТ", "model": "machinegun", "dmg": 16, "rate": 0.095, "spread": 0.02, "mag": 30, "reserve_max": 150, "range": 90.0, "auto": true, "sound": "mg_shot", "ads_fov": 58.0, "kick": 0.035, "scale": 0.5},
@@ -297,11 +300,10 @@ func _physics_process(delta: float) -> void:
 			reserve -= take
 			if main.hud != null:
 				main.hud.update_ammo(ammo, reserve)
-	if piloting:
-		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
-		if not is_on_floor():
-			velocity.y -= GRAVITY * delta
+	if gren_cd > 0.0:
+		gren_cd -= delta
+	if piloting or riding:
+		velocity = Vector3.ZERO
 		move_and_slide()
 		return
 	_look(delta)
@@ -320,6 +322,16 @@ func _physics_process(delta: float) -> void:
 	if main.hud != null:
 		main.hud.update_health(health)
 		main.hud.update_protect(spawn_protect)
+
+func try_throw_grenade() -> void:
+	if not alive or riding or piloting or gren_cd > 0.0 or grenades <= 0:
+		return
+	grenades -= 1
+	gren_cd = 1.2
+	var from := cam.global_position - cam.global_transform.basis.z * 0.4
+	var vel: Vector3 = -cam.global_transform.basis.z * 11.0 + Vector3(0, 3.5, 0)
+	main.spawn_grenade(from, vel)
+	Sfx.play("click", -10.0, 0.7)
 
 func last_heard_shot(from_pos: Vector3) -> void:
 	last_fire_pos = from_pos
@@ -417,21 +429,25 @@ func _hitscan(from: Vector3, dir: Vector3, dmg: float, max_range: float) -> void
 	if not hit.is_empty():
 		end = hit["position"]
 		var col: Node = hit["collider"]
-		if col != self and col.has_method("take_damage") and col.get("team") != null:
-			if col.get("team") != TEAM_RU:
-				var d := dmg
-				var dist := from.distance_to(end)
-				if WEAPONS[weapon_idx]["id"] == "sg":
-					d *= clampf(1.0 - dist / 36.0, 0.25, 1.0)
-				var headshot: bool = (end.y - col.global_position.y) > 1.5
-				if headshot:
-					d *= 2.0
-				col.take_damage(d, dir, from)
-				if main.hud != null:
-					main.hud.show_hitmarker(headshot)
+		if col != self and not col.has_method("take_damage") and col.get_parent() != null and col.get_parent().has_method("take_damage"):
+			col = col.get_parent()
+		if col != self and col.has_method("take_damage") and (col.get("team") == null or col.get("team") != TEAM_RU):
+			var d := dmg
+			var dist := from.distance_to(end)
+			if WEAPONS[weapon_idx]["id"] == "sg":
+				d *= clampf(1.0 - dist / 36.0, 0.25, 1.0)
+			var headshot: bool = col.get("team") != null and (end.y - col.global_position.y) > 1.5
+			if headshot:
+				d *= 2.0
+			col.take_damage(d, dir, from)
+			if main.hud != null:
+				main.hud.show_hitmarker(headshot)
+			if col.get("team") != null:
 				main.fx.blood(end)
 			else:
-				main.fx.blood(end)
+				main.fx.impact(end, hit["normal"])
+		elif col != self and col.has_method("take_damage"):
+			main.fx.blood(end)
 		else:
 			main.fx.impact(end, hit["normal"])
 	main.fx.tracer(muzzle.global_position if muzzle.is_inside_tree() else from + dir, end)

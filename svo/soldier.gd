@@ -233,6 +233,8 @@ func revive_visual() -> void:
 	target_enemy = null
 	spawn_protect = 2.5
 	investigate_t = 0.0
+	wound_state = ""
+	wound_t = 0.0
 
 func die(killer_dir: Vector3) -> void:
 	if not alive:
@@ -268,16 +270,32 @@ func take_damage(dmg: float, from_dir: Vector3, from_pos: Vector3) -> void:
 		die(from_dir)
 	else:
 		has_cover = false
+		if wound_state == "heal":
+			wound_state = "wnd"
+			wound_t = 0.0
+		elif wound_state == "" and health < 40.0 and heals_done < 2 and randf() < 0.85:
+			wound_state = "wnd"
+			wound_t = 0.0
+			target_enemy = null
 
 var last_hit_pos := Vector3.ZERO
 var last_hit_t := 0.0
 var follow_offset := Vector3.ZERO
+var wound_state := ""
+var wound_t := 0.0
+var heals_done := 0
+var order := "fol"
+var guard := false
+var home_pos := Vector3.ZERO
 
 func _physics_process(delta: float) -> void:
 	if not alive:
 		respawn_timer -= delta
-		if respawn_timer <= 0.0 and main != null and main.state == "playing":
+		if respawn_timer <= 0.0 and main != null and main.state == "playing" and main.respawn_enabled:
 			main.respawn_soldier(self)
+		return
+	if wound_state != "":
+		_wound_update(delta)
 		return
 	velocity.y -= GRAVITY * delta
 	if is_on_floor() and velocity.y < 0:
@@ -299,6 +317,33 @@ func _physics_process(delta: float) -> void:
 		_think()
 	_move(delta)
 	_animate(delta)
+
+func _wound_update(delta: float) -> void:
+	wound_t += delta
+	velocity.x = move_toward(velocity.x, 0.0, 8.0 * delta)
+	velocity.z = move_toward(velocity.z, 0.0, 8.0 * delta)
+	if wound_state == "wnd":
+		health -= 0.4 * delta
+		var away := global_position - last_hit_pos
+		away.y = 0.0
+		if away.length() > 0.5 and last_hit_t > 0.0:
+			away = away.normalized()
+			velocity.x = away.x * 0.6
+			velocity.z = away.z * 0.6
+		if wound_t > 1.8:
+			wound_state = "heal"
+			wound_t = 0.0
+	elif wound_state == "heal" and wound_t > 3.2:
+		health = maxf(health, 0.0) + 45.0
+		wound_state = ""
+		heals_done += 1
+	if health <= 0.0:
+		die(Vector3.ZERO)
+		return
+	velocity.y -= GRAVITY * delta
+	move_and_slide()
+	if anim != null:
+		anim.pause()
 
 func _think() -> void:
 	if main != null and main.match_time < main.GRACE_TIME and team == TEAM_UA:
@@ -335,12 +380,16 @@ func _think() -> void:
 			investigate_t = 4.0
 	if investigate_t > 0.0:
 		target_point_pos = investigate_pos + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
+	elif team == TEAM_RU and order == "adv" and main != null and main.get("advance_goal") != null and main.advance_goal != Vector3.ZERO:
+		target_point_pos = main.advance_goal + follow_offset * 0.6
 	elif team == TEAM_RU and main != null and main.player != null and is_instance_valid(main.player) and main.player.health > 0:
 		var pd: float = global_position.distance_to(main.player.global_position)
 		if pd > 15.0:
 			target_point_pos = main.player.global_position + follow_offset
 		elif target_point_pos == Vector3.ZERO or global_position.distance_to(target_point_pos) < 3.0:
 			target_point_pos = global_position + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
+	elif guard and target_enemy == null:
+		target_point_pos = home_pos + Vector3(randf_range(-10, 10), 0, randf_range(-10, 10))
 	elif target_point_pos == Vector3.ZERO or global_position.distance_to(target_point_pos) < 3.0:
 		target_point_pos = _pick_goal()
 
@@ -353,8 +402,7 @@ func _pick_goal() -> Vector3:
 		if p["owner_team"] != team or p["contested"]:
 			goals.append(p["pos"])
 	if goals.is_empty():
-		for p in main.points:
-			goals.append(p["pos"])
+		return global_position + Vector3(randf_range(-8, 8), 0, randf_range(-8, 8))
 	var g: Vector3 = goals[randi() % goals.size()]
 	return g + Vector3(randf_range(-4, 4), 0, randf_range(-4, 4))
 

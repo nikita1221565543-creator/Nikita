@@ -38,6 +38,14 @@ var end_panel: Control
 var msg_panel: Control
 var msg_label: Label
 var menu_layer: CanvasLayer
+var obj_label: Label
+var sub_label: Label
+var cmd_fol_btn: Control
+var cmd_adv_btn: Control
+var cmd_heal_btn: Control
+var gren_btn: Control
+var grab_btn: Control
+var transport_panel: Control
 
 func _ready() -> void:
 	layer = 3
@@ -62,7 +70,7 @@ func build_menu(menu_layer: CanvasLayer) -> void:
 	title.add_theme_color_override("font_color", Color(0.95, 0.9, 0.8))
 	box.add_child(title)
 	var sub := Label.new()
-	sub.text = "ШТУРМ · ПОЛИГОН · FPV-ДРОН · ТОЧКИ A И B"
+	sub.text = "МИССИИ · ОТРЯД · FPV-ДРОНЫ · АРТИЛЛЕРИЯ · ТАНКИ"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 17)
 	sub.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
@@ -70,12 +78,24 @@ func build_menu(menu_layer: CanvasLayer) -> void:
 	var spacer := Control.new()
 	spacer.custom_minimum_size = Vector2(0, 24)
 	box.add_child(spacer)
-	var play := _menu_button("В БОЙ", Color(0.85, 0.32, 0.16))
-	play.pressed.connect(func():
+	var m1 := _menu_button("МИССИЯ 1 — ВЫСАДКА", Color(0.85, 0.32, 0.16))
+	m1.pressed.connect(func():
 		Sfx.play("click", -6.0)
-		main.start_match()
+		main.start_match("m1")
 	)
-	box.add_child(play)
+	box.add_child(m1)
+	var m2 := _menu_button("МИССИЯ 2 — АЭРОДРОМ", Color(0.16, 0.45, 0.62))
+	m2.pressed.connect(func():
+		Sfx.play("click", -6.0)
+		main.start_match("m2")
+	)
+	box.add_child(m2)
+	var sbx := _menu_button("ПЕСОЧНИЦА — ВОЛНЫ", Color(0.2, 0.5, 0.28))
+	sbx.pressed.connect(func():
+		Sfx.play("click", -6.0)
+		main.start_match("sandbox")
+	)
+	box.add_child(sbx)
 	var settings_b := _menu_button("НАСТРОЙКИ", Color(0.16, 0.3, 0.42))
 	settings_b.pressed.connect(func():
 		Sfx.play("click", -8.0)
@@ -221,18 +241,45 @@ func _build_hud() -> void:
 	point_b = _point_label(Vector2(540, 14))
 	root.add_child(point_a)
 	root.add_child(point_b)
+	point_a.visible = false
+	point_b.visible = false
 	cap_bar = ProgressBar.new()
 	cap_bar.position = Vector2(390, 56)
 	cap_bar.size = Vector2(180, 10)
 	cap_bar.min_value = 0
 	cap_bar.max_value = 1
 	cap_bar.show_percentage = false
+	cap_bar.visible = false
 	root.add_child(cap_bar)
 	ticket_label = Label.new()
 	ticket_label.position = Vector2(390, 70)
 	ticket_label.add_theme_font_size_override("font_size", 15)
 	ticket_label.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
 	root.add_child(ticket_label)
+	obj_label = Label.new()
+	obj_label.position = Vector2(200, 40)
+	obj_label.size = Vector2(560, 30)
+	obj_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	obj_label.add_theme_font_size_override("font_size", 18)
+	obj_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.55))
+	root.add_child(obj_label)
+	sub_label = Label.new()
+	sub_label.position = Vector2(120, 8)
+	sub_label.size = Vector2(720, 26)
+	sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub_label.add_theme_font_size_override("font_size", 16)
+	sub_label.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0))
+	sub_label.modulate.a = 0.0
+	root.add_child(sub_label)
+	msg_label = Label.new()
+	msg_label.position = Vector2(240, 170)
+	msg_label.size = Vector2(480, 40)
+	msg_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	msg_label.add_theme_font_size_override("font_size", 30)
+	msg_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.8))
+	msg_label.modulate.a = 0.0
+	msg_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(msg_label)
 	feed_box = VBoxContainer.new()
 	feed_box.position = Vector2(690, 90)
 	feed_box.add_theme_constant_override("separation", 2)
@@ -361,9 +408,67 @@ func _build_controls() -> void:
 	fpv_label.visible = false
 	root.add_child(fpv_label)
 	set_drone_mode(false)
+	cmd_fol_btn = _touch_button("КО МНЕ", Vector2(330, 240), Vector2(100, 60), Color(0.2, 0.4, 0.2, 0.6))
+	cmd_fol_btn.button_down.connect(func():
+		if main != null:
+			main.cmd_order("fol")
+	)
+	cmd_adv_btn = _touch_button("ВПЕРЁД", Vector2(330, 320), Vector2(100, 60), Color(0.45, 0.35, 0.1, 0.6))
+	cmd_adv_btn.button_down.connect(func():
+		if main != null:
+			main.cmd_order("adv")
+	)
+	cmd_heal_btn = _touch_button("ЛЕЧИТЬ", Vector2(330, 400), Vector2(100, 60), Color(0.5, 0.2, 0.2, 0.6))
+	cmd_heal_btn.button_down.connect(func():
+		if main != null:
+			main.heal_ally()
+	)
+	gren_btn = _touch_button("БРОСОК", Vector2(660, 160), Vector2(110, 60), Color(0.3, 0.42, 0.18, 0.6))
+	gren_btn.button_down.connect(func():
+		if main.player != null and main.player.alive:
+			main.player.try_throw_grenade()
+	)
+	grab_btn = _touch_button("ЗА ПЕРЕКЛАДИНУ", Vector2(330, 420), Vector2(340, 80), Color(0.75, 0.55, 0.1, 0.75))
+	grab_btn.add_theme_font_size_override("font_size", 22)
+	grab_btn.button_down.connect(func():
+		if main != null:
+			main.hold_grab = true
+	)
+	grab_btn.button_up.connect(func():
+		if main != null:
+			main.hold_grab = false
+	)
+	grab_btn.visible = false
+	transport_panel = Control.new()
+	transport_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	transport_panel.visible = false
+	root.add_child(transport_panel)
+	var tp_bg := ColorRect.new()
+	tp_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tp_bg.color = Color(0.02, 0.03, 0.04, 0.55)
+	tp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	transport_panel.add_child(tp_bg)
+	var tp_box := VBoxContainer.new()
+	tp_box.set_anchors_preset(Control.PRESET_CENTER)
+	tp_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	tp_box.add_theme_constant_override("separation", 14)
+	transport_panel.add_child(tp_box)
+	var tp_title := Label.new()
+	tp_title.text = "ВЫБЕРИ ТРАНСПОРТ"
+	tp_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tp_title.add_theme_font_size_override("font_size", 30)
+	tp_box.add_child(tp_title)
+	for pair in [["ВЕРТОЛЁТ", "heli"], ["ТАНК", "tank"], ["ГРУЗОВИК", "truck"]]:
+		var b := _menu_button(pair[0], Color(0.25, 0.35, 0.45))
+		var kind: String = pair[1]
+		b.pressed.connect(func():
+			Sfx.play("click", -6.0)
+			main.choose_transport(kind)
+		)
+		tp_box.add_child(b)
 
 func set_drone_mode(on: bool) -> void:
-	for b in [fire_btn, ads_btn, jump_btn, crouch_btn, reload_btn, weapon_btn, drone_btn]:
+	for b in [fire_btn, ads_btn, jump_btn, crouch_btn, reload_btn, weapon_btn, drone_btn, gren_btn, cmd_fol_btn, cmd_adv_btn, cmd_heal_btn]:
 		if b != null:
 			b.visible = not on
 	for b in [drone_up_btn, drone_down_btn, drone_boom_btn]:
@@ -438,10 +543,44 @@ func _input(event: InputEvent) -> void:
 			look_last = d.position
 
 func _over_button(pos: Vector2) -> bool:
-	for b in [fire_btn, ads_btn, jump_btn, crouch_btn, reload_btn, weapon_btn, drone_btn, drone_up_btn, drone_down_btn, drone_boom_btn]:
+	for b in [fire_btn, ads_btn, jump_btn, crouch_btn, reload_btn, weapon_btn, drone_btn, drone_up_btn, drone_down_btn, drone_boom_btn, cmd_fol_btn, cmd_adv_btn, cmd_heal_btn, gren_btn, grab_btn]:
 		if b != null and b.visible and b.get_global_rect().has_point(pos):
 			return true
 	return false
+
+func update_objective(text: String) -> void:
+	if obj_label != null and obj_label.text != text:
+		obj_label.text = text
+
+func update_counter(text: String) -> void:
+	if ticket_label != null and ticket_label.text != text:
+		ticket_label.text = text
+
+func flash_msg(text: String) -> void:
+	if msg_label == null:
+		return
+	msg_label.text = text
+	msg_label.modulate.a = 1.0
+	var tw := msg_label.create_tween()
+	tw.tween_interval(1.6)
+	tw.tween_property(msg_label, "modulate:a", 0.0, 0.8)
+
+func say(nm: String, text: String) -> void:
+	if sub_label == null:
+		return
+	sub_label.text = nm + ": " + text
+	sub_label.modulate.a = 1.0
+	var tw := sub_label.create_tween()
+	tw.tween_interval(3.2)
+	tw.tween_property(sub_label, "modulate:a", 0.0, 0.6)
+
+func set_heli_hold(on: bool) -> void:
+	if grab_btn != null:
+		grab_btn.visible = on
+
+func show_transport_choice(on: bool) -> void:
+	if transport_panel != null:
+		transport_panel.visible = on
 
 func update_health(hp: float) -> void:
 	if health_bar == null:

@@ -41,15 +41,19 @@ func play3d(name: String, pos: Vector3, volume_db := 0.0, pitch := 1.0, max_dist
 	p.play()
 
 func make_player(name: String, loop := false, volume_db := 0.0) -> AudioStreamPlayer:
-	var path := "res://audio/%s.wav" % name
 	var p := AudioStreamPlayer.new()
-	if ResourceLoader.exists(path):
-		var stream: AudioStream = load(path)
-		if loop and stream is AudioStreamWAV:
-			stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-			stream.loop_begin = 0
-			stream.loop_end = stream.data.size() / 2
-		p.stream = stream
+	p.stream = get_stream(name, loop)
 	p.volume_db = volume_db
 	add_child(p)
 	return p
+
+func get_stream(name: String, loop := false) -> AudioStream:
+	var path := "res://audio/%s.wav" % name
+	if not ResourceLoader.exists(path):
+		return null
+	var stream: AudioStream = load(path)
+	if loop and stream is AudioStreamWAV:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_begin = 0
+		stream.loop_end = stream.data.size() / 2
+	return stream

@@ -4,6 +4,12 @@ var points: Array = []
 var blue_spawns: Array = []
 var red_spawns: Array = []
 var rng := RandomNumberGenerator.new()
+var msn_origin := Vector3(0, 0, -300)
+var apt_origin := Vector3(500, 0, 0)
+var msn_flags: Array = []
+var apt_flags: Array = []
+var truck: Node3D
+var heli: Node3D
 
 func _ready() -> void:
 	rng.seed = 20261208
@@ -19,6 +25,8 @@ func _ready() -> void:
 	_north_camp()
 	_edge_deco()
 	_dust()
+	build_msn_area()
+	build_apt_area()
 
 func _ground() -> void:
 	var mesh := PlaneMesh.new()
@@ -477,3 +485,369 @@ func _add_box_collider(body: StaticBody3D, size: Vector3, pos: Vector3, yaw: flo
 func pick_spawn(team: int) -> Vector3:
 	var arr: Array = blue_spawns if team == 0 else red_spawns
 	return arr[randi() % arr.size()]
+
+func _area_ground(off: Vector3, w: float, d: float, tint: Color) -> void:
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2(w, d)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var m := StandardMaterial3D.new()
+	m.albedo_color = tint
+	m.roughness = 1.0
+	var tex := _noise_tex(Color(0.56, 0.51, 0.40), Color(0.44, 0.40, 0.31), 128)
+	if tex != null:
+		m.albedo_texture = tex
+		m.uv1_scale = Vector3(24, 24, 1)
+	mi.material_override = m
+	mi.position = off
+	add_child(mi)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(w, 1, d)
+	cs.shape = shape
+	cs.position = off + Vector3(0, -0.5, 0)
+	body.add_child(cs)
+	add_child(body)
+
+func _area_walls(off: Vector3, w: float, d: float) -> void:
+	var body := StaticBody3D.new()
+	add_child(body)
+	_add_box_collider(body, Vector3(w, 20, 2), off + Vector3(0, 10, -d / 2), 0.0)
+	_add_box_collider(body, Vector3(w, 20, 2), off + Vector3(0, 10, d / 2), 0.0)
+	_add_box_collider(body, Vector3(2, 20, d), off + Vector3(-w / 2, 10, 0), 0.0)
+	_add_box_collider(body, Vector3(2, 20, d), off + Vector3(w / 2, 10, 0), 0.0)
+
+func _box(off: Vector3, size: Vector3, col: Color, rough := 0.9, metal := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	mi.material_override = m
+	mi.position = off
+	add_child(mi)
+	return mi
+
+func _col_box(off: Vector3, size: Vector3) -> void:
+	var body := StaticBody3D.new()
+	add_child(body)
+	_add_box_collider(body, size, off, 0.0)
+
+func _flag(off: Vector3, store: Array) -> void:
+	var pole := _box(off + Vector3(0, 4.5, 0), Vector3(0.18, 9.0, 0.18), Color(0.5, 0.5, 0.5), 0.5, 0.6)
+	_col_box(off + Vector3(0, 4.5, 0), Vector3(0.5, 9.0, 0.5))
+	var ring := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 7.4
+	tor.outer_radius = 8.0
+	ring.mesh = tor
+	var rm := StandardMaterial3D.new()
+	rm.albedo_color = Color(1, 1, 1, 0.22)
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override = rm
+	ring.position = off + Vector3(0, 0.05, 0)
+	add_child(ring)
+	var flag := _box(off + Vector3(1.1, 7.6, 0), Vector3(2.0, 1.3, 0.06), Color(0.15, 0.34, 0.72))
+	store.append({"pos": off, "flag": flag, "ring": ring, "owner_team": 1})
+
+func _trench(off: Vector3, length: float) -> void:
+	var n := int(length / 2.6)
+	for i in n:
+		var x: float = off.x - length / 2.0 + i * 2.6
+		var b1 := _box(Vector3(x, 0.25, off.z + 1.9), Vector3(1.7, 0.95, 1.1), Color(0.29, 0.25, 0.17))
+		b1.rotation.y = randf_range(-0.08, 0.08)
+		var b2 := _box(Vector3(x, 0.2, off.z - 1.9), Vector3(1.7, 0.8, 1.0), Color(0.27, 0.23, 0.16))
+		b2.rotation.y = randf_range(-0.08, 0.08)
+		if i % 2 == 0:
+			_box(Vector3(x - 0.5, 0.55, off.z + 1.9), Vector3(0.6, 0.3, 0.4), Color(0.55, 0.51, 0.38))
+			_box(Vector3(x + 0.5, 0.55, off.z + 1.9), Vector3(0.6, 0.3, 0.4), Color(0.55, 0.51, 0.38))
+		_col_box(Vector3(x, 0.45, off.z + 1.9), Vector3(1.7, 0.9, 1.1))
+		_col_box(Vector3(x, 0.4, off.z - 1.9), Vector3(1.7, 0.8, 1.0))
+	var floor_mi := _box(off + Vector3(0, 0.02, 0), Vector3(length, 0.04, 3.4), Color(0.17, 0.15, 0.11))
+	floor_mi.position.y = off.y + 0.02
+
+func _house(off: Vector3, w: float, d: float, h: float, col: Color) -> void:
+	var body := StaticBody3D.new()
+	add_child(body)
+	var wall_m := StandardMaterial3D.new()
+	wall_m.albedo_color = col
+	wall_m.roughness = 0.95
+	var win_m := StandardMaterial3D.new()
+	win_m.albedo_color = Color(0.06, 0.08, 0.1)
+	win_m.roughness = 0.3
+	win_m.metallic = 0.4
+	for side in 2:
+		var sx: float = -1.0 if side == 0 else 1.0
+		var wx := MeshInstance3D.new()
+		var wbm := BoxMesh.new()
+		wbm.size = Vector3(0.3, h, d)
+		wx.mesh = wbm
+		wx.material_override = wall_m
+		wx.position = off + Vector3(sx * (w / 2.0 - 0.15), h / 2.0, 0)
+		add_child(wx)
+		_add_box_collider(body, Vector3(0.3, h, d), wx.position, 0.0)
+		for wy in int(h / 1.9):
+			for k in 2:
+				var win := MeshInstance3D.new()
+				var wnm := BoxMesh.new()
+				wnm.size = Vector3(0.08, 0.9, 1.2)
+				win.mesh = wnm
+				win.material_override = win_m
+				win.position = off + Vector3(sx * (w / 2.0 + 0.02), 1.35 + wy * 1.9, -d / 4.0 + k * d / 2.0)
+				add_child(win)
+	for side in 2:
+		var sz: float = -1.0 if side == 0 else 1.0
+		var back := MeshInstance3D.new()
+		var bbm := BoxMesh.new()
+		bbm.size = Vector3(w, h, 0.3)
+		back.mesh = bbm
+		back.material_override = wall_m
+		back.position = off + Vector3(0, h / 2.0, sz * (d / 2.0 - 0.15))
+		add_child(back)
+		_add_box_collider(body, Vector3(w, h, 0.3), back.position, 0.0)
+	var roof := _box(off + Vector3(0, h + 0.15, 0), Vector3(w + 0.8, 0.3, d + 0.8), Color(0.3, 0.26, 0.2))
+	roof.rotation.y = 0.0
+	_add_box_collider(body, Vector3(w + 0.8, 0.3, d + 0.8), roof.position, 0.0)
+
+func _bunker(off: Vector3) -> void:
+	var body := StaticBody3D.new()
+	add_child(body)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.42, 0.43, 0.4)
+	m.roughness = 0.95
+	var base := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(6, 2.2, 5)
+	base.mesh = bm
+	base.material_override = m
+	base.position = off + Vector3(0, 1.1, 0)
+	add_child(base)
+	_add_box_collider(body, Vector3(6, 2.2, 5), base.position, 0.0)
+	var slab := MeshInstance3D.new()
+	var sm := BoxMesh.new()
+	sm.size = Vector3(6.8, 0.4, 5.8)
+	slab.mesh = sm
+	slab.material_override = m
+	slab.position = off + Vector3(0, 2.4, 0)
+	add_child(slab)
+	_add_box_collider(body, Vector3(6.8, 0.4, 5.8), slab.position, 0.0)
+	var mound := MeshInstance3D.new()
+	var mm := SphereMesh.new()
+	mm.radius = 3.4
+	mm.height = 1.6
+	mound.mesh = mm
+	var mm2 := StandardMaterial3D.new()
+	mm2.albedo_color = Color(0.36, 0.34, 0.24)
+	mm2.roughness = 1.0
+	mound.material_override = mm2
+	mound.position = off + Vector3(0, 2.6, 0)
+	add_child(mound)
+
+func build_msn_area() -> void:
+	var o := msn_origin
+	_area_ground(o, 130, 300, Color(0.5, 0.46, 0.35))
+	_area_walls(o, 130, 300)
+	var road := _box(o + Vector3(0, 0.03, 0), Vector3(6.5, 0.06, 260), Color(0.22, 0.22, 0.22), 0.95)
+	road.position.y = o.y + 0.03
+	_trench(o + Vector3(0, 0, -24), 26.0)
+	_trench(o + Vector3(-8, 0, -62), 32.0)
+	_trench(o + Vector3(10, 0, -118), 32.0)
+	_house(o + Vector3(-34, 0, -8), 8.0, 6.0, 2.9, Color(0.72, 0.68, 0.58))
+	_house(o + Vector3(34, 0, -12), 8.0, 6.0, 2.9, Color(0.68, 0.62, 0.5))
+	_house(o + Vector3(-37, 0, -90), 10.0, 8.0, 5.2, Color(0.66, 0.62, 0.55))
+	_bunker(o + Vector3(-22, 0, -34))
+	_bunker(o + Vector3(22, 0, -40))
+	_bunker(o + Vector3(-26, 0, -72))
+	_bunker(o + Vector3(14, 0, -76))
+	_bunker(o + Vector3(-14, 0, -130))
+	_bunker(o + Vector3(30, 0, -124))
+	for i in 26:
+		_tree(o + Vector3(randf_range(-60, 60), 0, randf_range(-145, 145)))
+	_msn_flag(o + Vector3(-8, 0, -67))
+	_msn_flag(o + Vector3(10, 0, -123))
+	truck = make_truck()
+	truck.position = o + Vector3(0, 0, 74)
+	add_child(truck)
+
+func _msn_flag(off: Vector3) -> void:
+	_flag(off, msn_flags)
+
+func _tree(off: Vector3) -> void:
+	var trunk := _box(off + Vector3(0, 1.6, 0), Vector3(0.4, 3.2, 0.4), Color(0.3, 0.22, 0.14))
+	_col_box(off + Vector3(0, 1.6, 0), Vector3(0.5, 3.2, 0.5))
+	var crown := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.2
+	cm.bottom_radius = 2.2
+	cm.height = 4.5
+	crown.mesh = cm
+	var cm2 := StandardMaterial3D.new()
+	cm2.albedo_color = Color(0.22, 0.3, 0.14)
+	cm2.roughness = 1.0
+	crown.material_override = cm2
+	crown.position = off + Vector3(0, 5.0, 0)
+	add_child(crown)
+
+func build_apt_area() -> void:
+	var o := apt_origin
+	_area_ground(o, 180, 420, Color(0.46, 0.44, 0.34))
+	_area_walls(o, 180, 420)
+	var rw := _box(o + Vector3(0, 0.03, -40), Vector3(30, 0.06, 200), Color(0.24, 0.24, 0.23), 0.95)
+	rw.position.y = o.y + 0.03
+	for i in 10:
+		_box(o + Vector3(0, 0.05, -130 + i * 20), Vector3(0.5, 0.02, 8), Color(0.85, 0.85, 0.8))
+	var apron := _box(o + Vector3(-40, 0.03, -60), Vector3(56, 0.06, 80), Color(0.55, 0.55, 0.53), 0.95)
+	apron.position.y = o.y + 0.03
+	var apron2 := _box(o + Vector3(0, 0.03, 205), Vector3(100, 0.06, 50), Color(0.55, 0.55, 0.53), 0.95)
+	apron2.position.y = o.y + 0.03
+	heli = make_heli()
+	heli.position = o + Vector3(-14, 0, 196)
+	add_child(heli)
+	_house(o + Vector3(36, 0, -34), 30.0, 10.0, 3.2, Color(0.72, 0.7, 0.62))
+	_house(o + Vector3(-38, 0, -50), 24.0, 14.0, 5.5, Color(0.66, 0.62, 0.55))
+	_house(o + Vector3(-36, 0, -96), 20.0, 12.0, 5.5, Color(0.7, 0.66, 0.58))
+	_col_box(o + Vector3(22, 8, -64), Vector3(5, 16, 5))
+	_box(o + Vector3(22, 17.3, -64), Vector3(7, 2.6, 7), Color(0.3, 0.4, 0.55), 0.4, 0.7)
+	for p in [[-28.0, 228.0], [-12.0, 228.0], [30.0, 230.0]]:
+		_house(o + Vector3(p[0], 0, p[1]), 6.0, 4.0, 2.6, Color(0.6, 0.58, 0.5))
+	_apt_flag(o + Vector3(36, 0, -26))
+	_apt_flag(o + Vector3(22, 0, -58))
+	_apt_flag(o + Vector3(-38, 0, -40))
+
+func _apt_flag(off: Vector3) -> void:
+	_flag(off, apt_flags)
+
+func make_truck() -> Node3D:
+	var g := Node3D.new()
+	var olive := StandardMaterial3D.new()
+	olive.albedo_color = Color(0.31, 0.35, 0.23)
+	olive.roughness = 0.6
+	olive.metallic = 0.3
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.13, 0.14, 0.12)
+	dark.roughness = 0.7
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.25, 0.35, 0.45)
+	glass.roughness = 0.1
+	glass.metallic = 0.8
+	var canvas := StandardMaterial3D.new()
+	canvas.albedo_color = Color(0.4, 0.38, 0.28)
+	canvas.roughness = 0.95
+	var add := func(size: Vector3, pos: Vector3, mat: StandardMaterial3D):
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = size
+		mi.mesh = bm
+		mi.material_override = mat
+		mi.position = pos
+		g.add_child(mi)
+	add.call(Vector3(2.5, 0.3, 6.4), Vector3(0, 0.75, 0.1), olive)
+	add.call(Vector3(2.4, 1.6, 1.8), Vector3(0, 1.7, -2.1), olive)
+	add.call(Vector3(2.2, 0.9, 0.08), Vector3(0, 2.0, -3.0), glass)
+	add.call(Vector3(2.5, 2.3, 0.1), Vector3(0, 2.0, -1.7), olive)
+	add.call(Vector3(0.1, 1.6, 5.2), Vector3(-1.25, 1.7, 0.95), olive)
+	add.call(Vector3(0.1, 1.6, 5.2), Vector3(1.25, 1.7, 0.95), olive)
+	add.call(Vector3(2.6, 0.1, 5.5), Vector3(0, 3.1, 0.95), canvas)
+	add.call(Vector3(2.4, 1.4, 0.1), Vector3(0, 1.6, 3.55), olive)
+	for z in [-3.2, 0.5, 2.7]:
+		for sx in [-1.25, 1.25]:
+			var w := MeshInstance3D.new()
+			var wm := CylinderMesh.new()
+			wm.top_radius = 0.55
+			wm.bottom_radius = 0.55
+			wm.height = 0.4
+			w.mesh = wm
+			w.material_override = dark
+			w.rotation.z = PI / 2.0
+			w.position = Vector3(sx, 0.55, z)
+			g.add_child(w)
+	var body := StaticBody3D.new()
+	g.add_child(body)
+	_add_box_collider(body, Vector3(2.6, 2.2, 7.0), Vector3(0, 1.4, 0.3), 0.0)
+	return g
+
+func make_heli() -> Node3D:
+	var g := Node3D.new()
+	var body_m := StandardMaterial3D.new()
+	body_m.albedo_color = Color(0.35, 0.38, 0.27)
+	body_m.roughness = 0.6
+	body_m.metallic = 0.3
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.13, 0.14, 0.12)
+	dark.roughness = 0.7
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.25, 0.35, 0.45)
+	glass.roughness = 0.1
+	glass.metallic = 0.8
+	var add := func(size: Vector3, pos: Vector3, mat: StandardMaterial3D):
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = size
+		mi.mesh = bm
+		mi.material_override = mat
+		mi.position = pos
+		g.add_child(mi)
+	add.call(Vector3(2.5, 2.0, 5.2), Vector3(0, 1.9, 0.4), body_m)
+	add.call(Vector3(2.2, 0.9, 0.08), Vector3(0, 2.1, -2.2), glass)
+	add.call(Vector3(2.5, 2.0, 0.1), Vector3(0, 1.9, -1.7), body_m)
+	add.call(Vector3(0.5, 0.6, 5.5), Vector3(0, 2.2, 4.5), body_m)
+	add.call(Vector3(0.1, 1.2, 0.8), Vector3(0, 2.9, 7.2), body_m)
+	for sx in [-1.1, 1.1]:
+		add.call(Vector3(0.1, 0.1, 5.6), Vector3(sx, 0.15, 0.7), dark)
+		add.call(Vector3(0.08, 0.8, 0.08), Vector3(sx, 0.55, -0.8), dark)
+		add.call(Vector3(0.08, 0.8, 0.08), Vector3(sx, 0.55, 2.4), dark)
+	var rotor := Node3D.new()
+	rotor.position = Vector3(0, 3.3, 0.4)
+	g.add_child(rotor)
+	for i in 2:
+		var blade := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(9.0, 0.06, 0.4)
+		blade.mesh = bm
+		blade.material_override = dark
+		blade.rotation.y = PI / 2.0 * i
+		rotor.add_child(blade)
+	g.set_meta("rotor", rotor)
+	var body := StaticBody3D.new()
+	g.add_child(body)
+	_add_box_collider(body, Vector3(2.6, 2.4, 6.0), Vector3(0, 1.9, 0.6), 0.0)
+	return g
+
+func make_tank(team: int) -> Node3D:
+	var g := Node3D.new()
+	var hull_m := StandardMaterial3D.new()
+	hull_m.albedo_color = Color(0.32, 0.37, 0.24) if team == 0 else Color(0.36, 0.36, 0.29)
+	hull_m.roughness = 0.7
+	hull_m.metallic = 0.3
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.11, 0.12, 0.1)
+	dark.roughness = 0.9
+	var add := func(size: Vector3, pos: Vector3, mat: StandardMaterial3D, parent: Node3D) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = size
+		mi.mesh = bm
+		mi.material_override = mat
+		mi.position = pos
+		parent.add_child(mi)
+		return mi
+	add.call(Vector3(3.2, 0.9, 6.2), Vector3(0, 1.05, 0), hull_m, g)
+	add.call(Vector3(0.6, 0.9, 6.6), Vector3(-1.6, 0.55, 0), dark, g)
+	add.call(Vector3(0.6, 0.9, 6.6), Vector3(1.6, 0.55, 0), dark, g)
+	var turret := Node3D.new()
+	turret.position = Vector3(0, 1.9, 0.3)
+	g.add_child(turret)
+	add.call(Vector3(2.1, 0.8, 2.6), Vector3(0, 0, 0), hull_m, turret)
+	var band_col := Color(0.95, 0.95, 0.92) if team == 0 else Color(0.2, 0.35, 0.95)
+	add.call(Vector3(0.5, 0.2, 0.5), Vector3(0, 0.5, 0), StandardMaterial3D.new(), turret).material_override.albedo_color = band_col
+	add.call(Vector3(0.24, 0.24, 4.2), Vector3(0, 0.1, 3.3), dark, turret)
+	g.set_meta("turret", turret)
+	var body := StaticBody3D.new()
+	g.add_child(body)
+	_add_box_collider(body, Vector3(3.4, 2.0, 6.6), Vector3(0, 1.0, 0), 0.0)
+	return g
