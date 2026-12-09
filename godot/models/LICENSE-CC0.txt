@@ -1,4 +1,0 @@
-Car models: CC0 1.0 Universal (public domain).
-Source: https://grab3d.com (free CC0 GLB downloads, no attribution required).
-Files: muscle-car, semi-truck, taxi, police-car, suv, minivan,
-pickup-truck, compact-car, delivery-van.
