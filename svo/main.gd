@@ -114,7 +114,7 @@ func try_spawn_drone() -> void:
 	drone = DroneScript.new()
 	drone.main = self
 	add_child(drone)
-	drone.global_position = player.global_position + Vector3(0, 1.3, 0) + (-player.transform.basis.z) * 1.2
+	drone.global_position = player.global_position + Vector3(0, 2.0, 0) + (-player.transform.basis.z) * 0.9
 	drone.setup()
 	player.piloting = true
 	player.move_vec = Vector2.ZERO

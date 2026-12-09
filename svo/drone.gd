@@ -89,7 +89,7 @@ func _physics_process(delta: float) -> void:
 	vel.y = lerpf(vel.y, vert * 5.0 - 0.35, minf(1.0, 4.0 * delta))
 	var space := get_world_3d().direct_space_state
 	var step := vel * delta
-	var q := PhysicsRayQueryParameters3D.create(global_position, global_position + step + step.normalized() * 0.15, 1 | 2 | 4)
+	var q := PhysicsRayQueryParameters3D.create(global_position, global_position + step + step.normalized() * 0.15, 1 | 4)
 	var hit = space.intersect_ray(q)
 	if not hit.is_empty():
 		global_position = hit["position"] - step.normalized() * 0.05
