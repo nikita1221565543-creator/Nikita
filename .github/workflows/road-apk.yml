@@ -74,7 +74,7 @@ jobs:
           GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ~/.android/debug.keystore
           GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
-        run: /tmp/godot/Godot_v4.3-stable_linux.x86_64 --headless --path road --export-debug "Android" "$GITHUB_WORKSPACE/build/RoadPhys.apk"
+        run: mkdir -p "$GITHUB_WORKSPACE/build" && /tmp/godot/Godot_v4.3-stable_linux.x86_64 --headless --path road --export-debug "Android" "$GITHUB_WORKSPACE/build/RoadPhys.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
