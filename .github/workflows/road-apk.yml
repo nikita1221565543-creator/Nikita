@@ -34,7 +34,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/share/godot/export_templates/
-          key: godot-templates-4.3
+          key: godot-templates-4.3-v2
 
       - name: Download Godot 4.3
         run: |
@@ -44,10 +44,9 @@ jobs:
           unzip -o godot.zip
           chmod +x Godot_v4.3-stable_linux.x86_64
           curl -L -o templates.tpz https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          mkdir -p ~/.local/share/godot/export_templates
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
           unzip -o templates.tpz -d /tmp/godot/tpl
-          cp -r /tmp/godot/tpl/templates/* ~/.local/share/godot/export_templates/
-          mv ~/.local/share/godot/export_templates/templates ~/.local/share/godot/export_templates/4.3.stable || true
+          mv /tmp/godot/tpl/templates/* ~/.local/share/godot/export_templates/4.3.stable/
 
       - name: Setup Android SDK
         run: |
