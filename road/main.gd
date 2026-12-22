@@ -76,7 +76,7 @@ func solid(s: Vector3, pos: Vector3, m: Material, rot := Vector3.ZERO) -> void:
 	box(b, s, Vector3.ZERO, m)
 	shape(b, s)
 
-func world() -> void:
+func world_v7() -> void:
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
 	sm.sky_top_color = Color(0.18, 0.34, 0.65)
@@ -132,7 +132,7 @@ func world() -> void:
 		shape(r, Vector3(0.8, 1.1, 0.8))
 
 # ---------- кузов ----------
-func panel(p: Node3D, s: Vector3, pos: Vector3, m: Material, kind := "k") -> MeshInstance3D:
+func panel_v7(p: Node3D, s: Vector3, pos: Vector3, m: Material, kind := "k") -> MeshInstance3D:
 	var b := BoxMesh.new()
 	b.size = s
 	b.subdivide_width = int(s.x * 10.0)
@@ -282,7 +282,7 @@ func burst(key: String, at: Vector3) -> void:
 	p.restart()
 
 # ---------- разрушение ----------
-func dent(d: Dictionary, hit: Vector3, dir: Vector3, depth: float, radius: float) -> bool:
+func dent_v7(d: Dictionary, hit: Vector3, dir: Vector3, depth: float, radius: float) -> bool:
 	var n: MeshInstance3D = d.n
 	var xf := car.global_transform.affine_inverse() * n.global_transform
 	var inv := xf.basis.inverse()
@@ -334,7 +334,7 @@ func fly(n: Node3D, size: Vector3, mass: float) -> void:
 	rb.linear_velocity = prev_v * 0.8 + Vector3(randf_range(-2, 2), 4.0, randf_range(-2, 2))
 	rb.angular_velocity = Vector3(randf_range(-7, 7), randf_range(-4, 4), randf_range(-7, 7))
 
-func crash(dv: Vector3) -> void:
+func crash_v7(dv: Vector3) -> void:
 	var power := dv.length()
 	var dir := (car.global_transform.basis.inverse() * dv).normalized()
 	var from := -dir
@@ -443,7 +443,7 @@ func held(key: String) -> bool:
 	return false
 
 # ---------- цикл ----------
-func _ready() -> void:
+func _ready_v7() -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_2X
 	world()
 	build_car()
@@ -466,7 +466,7 @@ func _ready() -> void:
 	pl.play()
 	pb = pl.get_stream_playback()
 
-func _physics_process(dt: float) -> void:
+func _physics_process_v7(dt: float) -> void:
 	var v := car.linear_velocity
 	cool -= dt
 	var dv := v - prev_v
@@ -491,7 +491,7 @@ func _physics_process(dt: float) -> void:
 	car.steering = move_toward(car.steering, turn * 0.55 / (1.0 + v.length() * 0.035), dt * 2.0)
 	rpm = lerpf(rpm, 900.0 + gas * 2200.0 + fmod(v.length(), 11.0) * 250.0, dt * 5.0)
 
-func _process(dt: float) -> void:
+func _process_v7(dt: float) -> void:
 	var real := dt / Engine.time_scale
 	slow -= real
 	Engine.time_scale = 0.3 if slow > 0.0 else 1.0
@@ -529,3 +529,221 @@ func sound() -> void:
 		s += (randf() * 2.0 - 1.0) * boom * 0.6 + sin(a * 1.5) * boom * 0.3
 		boom *= 0.9994
 		pb.push_frame(Vector2.ONE * clampf(s, -1.0, 1.0))
+
+# ===== v8 =====
+var map_id := 0
+var nz := FastNoiseLite.new()
+var zones: Array = []
+var wob := 0.0
+var spray := 0.0
+
+func _ready() -> void:
+	set_process(false)
+	set_physics_process(false)
+	set_process_input(false)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var bg := ColorRect.new()
+	bg.color = Color(0.07, 0.08, 0.1)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(bg)
+	var vb := VBoxContainer.new()
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 30)
+	layer.add_child(vb)
+	var names := ["ROAD PHYSICS", "ПОЛИГОН", "БЕЗДОРОЖЬЕ"]
+	for i in 3:
+		var b := Button.new()
+		b.text = names[i]
+		b.disabled = i == 0
+		b.custom_minimum_size = Vector2(500, 110)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		b.add_theme_font_size_override("font_size", 44)
+		vb.add_child(b)
+		b.pressed.connect(func():
+			map_id = i - 1
+			layer.queue_free()
+			start())
+
+func start() -> void:
+	_ready_v7()
+	if map_id == 1:
+		car.position = Vector3(trail_x(-430.0), height(trail_x(-430.0), -430.0) + 1.0, -430)
+		cam.position = car.position + Vector3(0, 4, -8)
+		particles("mud", 0.12, mat(Color(0.2, 0.11, 0.05)), 60, 0.8, Vector3(0, -12, 0), 6.0, true)
+	set_process(true)
+	set_physics_process(true)
+	set_process_input(true)
+
+func trail_x(z: float) -> float:
+	return sin(z * 0.018) * 45.0 + sin(z * 0.047) * 14.0
+
+func height(x: float, z: float) -> float:
+	var tx := trail_x(z)
+	var road := nz.get_noise_2d(tx, z) * 5.0 + nz.get_noise_2d(x * 14.0, z * 14.0) * 0.3
+	var wild := nz.get_noise_2d(x, z) * 9.0 + smoothstep(60.0, 150.0, absf(x)) * 35.0
+	var h := lerpf(road, wild, smoothstep(6.0, 22.0, absf(x - tx)))
+	for q in zones:
+		h -= 0.55 * (1.0 - smoothstep(q.y * 0.4, q.y, Vector2(x - q.x, z - q.z).length()))
+	return h
+
+func world() -> void:
+	world_v7()
+	if map_id == 0:
+		return
+	for c in get_children():
+		if c is StaticBody3D or c is RigidBody3D or c is MeshInstance3D:
+			c.free()
+	nz.frequency = 0.012
+	for i in 16:
+		var z := -370.0 + i * 50.0
+		zones.append(Vector3(trail_x(z), 7.0, z))
+	terrain()
+	var water := mat(Color(0.22, 0.17, 0.1, 0.75), 0.6, 0.05)
+	var slush := mat(Color(0.13, 0.07, 0.03), 0.3, 0.15)
+	for i in zones.size():
+		var q: Vector3 = zones[i]
+		var y := height(q.x, q.z) + 0.3
+		cyl(self, q.y * 0.8, 0.04, Vector3(q.x, y, q.z), water if i % 2 == 0 else slush)
+	var wood := mat(Color(0.3, 0.18, 0.09), 0.0, 0.9)
+	for i in 22:
+		var z := -395.0 + i * 37.0
+		var x := trail_x(z)
+		var b := StaticBody3D.new()
+		b.position = Vector3(x, height(x, z) + 0.08, z)
+		b.rotation = Vector3(0, randf_range(-0.35, 0.35), PI / 2)
+		add_child(b)
+		cyl(b, 0.22, 8.0, Vector3.ZERO, wood)
+		var cs := CollisionShape3D.new()
+		var sh := CylinderShape3D.new()
+		sh.radius = 0.22
+		sh.height = 8.0
+		cs.shape = sh
+		b.add_child(cs)
+	var crown := CylinderMesh.new()
+	crown.top_radius = 0.0
+	crown.bottom_radius = 2.2
+	crown.height = 6.0
+	crown.radial_segments = 8
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.3
+	trunk.bottom_radius = 0.4
+	trunk.height = 3.0
+	trunk.radial_segments = 6
+	var spots: Array = []
+	while spots.size() < 900:
+		var x := randf_range(-140, 140)
+		var z := randf_range(-445, 445)
+		var d := absf(x - trail_x(z))
+		if d < 9.0:
+			continue
+		var p := Vector3(x, height(x, z), z)
+		spots.append(p)
+		if d < 18.0:
+			var b := StaticBody3D.new()
+			b.position = p + Vector3.UP * 1.5
+			add_child(b)
+			shape(b, Vector3(0.6, 3, 0.6))
+	forest(trunk, wood, spots, 1.5)
+	forest(crown, mat(Color(0.07, 0.25, 0.1), 0.0, 0.95), spots, 5.0)
+	var z_end := 430.0
+	var fx_end := trail_x(z_end)
+	box(self, Vector3(12, 1, 0.3), Vector3(fx_end, height(fx_end, z_end) + 5.0, z_end), mat(Color(1, 0.6, 0), 0.0, 0.5, 2.0))
+
+func forest(mesh: Mesh, m: Material, spots: Array, up: float) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = spots.size()
+	for i in spots.size():
+		mm.set_instance_transform(i, Transform3D(Basis(), spots[i] + Vector3.UP * up))
+	var n := MultiMeshInstance3D.new()
+	n.multimesh = mm
+	n.material_override = m
+	add_child(n)
+
+func terrain() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var s := 3.0
+	for ix in 100:
+		for iz in 300:
+			var x := -150.0 + ix * s
+			var z := -450.0 + iz * s
+			for o in [Vector2(0, 0), Vector2(s, 0), Vector2(0, s), Vector2(s, 0), Vector2(s, s), Vector2(0, s)]:
+				var px: float = x + o.x
+				var pz: float = z + o.y
+				var dirt := 1.0 - smoothstep(4.0, 9.0, absf(px - trail_x(pz)))
+				var grass := Color(0.16, 0.27, 0.09).lerp(Color(0.33, 0.3, 0.2), nz.get_noise_2d(px * 5.0, pz * 5.0) + 0.5)
+				st.set_color(grass.lerp(Color(0.24, 0.14, 0.07), dirt))
+				st.add_vertex(Vector3(px, height(px, pz), pz))
+	st.index()
+	st.generate_normals()
+	var mesh := st.commit()
+	var m := mat(Color.WHITE, 0.0, 0.95)
+	m.vertex_color_use_as_albedo = true
+	var b := StaticBody3D.new()
+	add_child(b)
+	mi(b, mesh, m, Vector3.ZERO)
+	var cs := CollisionShape3D.new()
+	cs.shape = mesh.create_trimesh_shape()
+	b.add_child(cs)
+
+# скруглённый кузов седана
+func panel(p: Node3D, s: Vector3, pos: Vector3, m: Material, kind := "k") -> MeshInstance3D:
+	var b := BoxMesh.new()
+	b.size = s
+	b.subdivide_width = int(s.x * 10.0)
+	b.subdivide_height = int(s.y * 10.0)
+	b.subdivide_depth = int(s.z * 10.0)
+	var arr := b.get_mesh_arrays()
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var base := pos + (p.position if p != car else Vector3.ZERO)
+	for j in v.size():
+		var q := base + v[j]
+		var end := smoothstep(1.1, 2.2, absf(q.z))
+		var top := maxf(q.y - 0.75, 0.0)
+		q.x *= 1.0 - 0.16 * end * end - top * 0.22
+		if q.y > 0.55:
+			q.y -= end * end * 0.12
+		if absf(q.z + 0.28) < 0.95:
+			q.z -= clampf((q.z + 0.28) * 2.0, -1.0, 1.0) * top * 0.5
+		v[j] = q - base
+	arr[Mesh.ARRAY_VERTEX] = v
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var n := mi(p, am, m, pos)
+	parts.append({"n": n, "arr": arr, "orig": v.duplicate(), "sz": s, "kind": kind, "hp": 14.0, "loose": false})
+	return n
+
+# мягкость: вмятины глубже + панели дрожат после удара
+func dent(d: Dictionary, hit: Vector3, dir: Vector3, depth: float, radius: float) -> bool:
+	return dent_v7(d, hit, dir, depth * 1.5, radius * 1.15)
+
+func crash(dv: Vector3) -> void:
+	wob = minf(dv.length(), 20.0)
+	crash_v7(dv)
+
+func _process(dt: float) -> void:
+	_process_v7(dt)
+	wob *= exp(-dt * 5.0)
+	var t := Time.get_ticks_msec() * 0.04
+	for i in parts.size():
+		var d: Dictionary = parts[i]
+		if not d.loose:
+			d.n.rotation = Vector3(sin(t + i), 0, cos(t * 1.3 + i)) * wob * 0.002
+
+func _physics_process(dt: float) -> void:
+	_physics_process_v7(dt)
+	var mud := false
+	for q in zones:
+		if Vector2(car.position.x - q.x, car.position.z - q.z).length() < q.y * 0.8:
+			mud = true
+	car.linear_damp = 1.6 if mud else 0.0
+	spray -= dt
+	if mud:
+		car.engine_force *= 1.35
+		if spray <= 0.0 and car.linear_velocity.length() > 2.0:
+			spray = 0.2
+			burst("mud", car.to_global(Vector3(0, 0.1, -1.6)))
